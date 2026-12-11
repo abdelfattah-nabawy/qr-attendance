@@ -13,6 +13,7 @@ const DOC = require('./doctors');
 const C = require('./courses');
 const ATT = require('./attendance');
 const REG = require('./regulation');
+const audit = require('./audit');
 
 const deptOf = (user) => String((user && user.department) || '').trim();
 const levelOf = (user) => String((user && user.dept_level) || '').trim();
@@ -93,4 +94,54 @@ function createDoctor(user, input, actor) {
   return DOC.create({ ...input, department: dept, courses: wanted }, actor);
 }
 
-module.exports = { deptOf, levelOf, courses, courseIds, canReadLecture, doctors, stats, createDoctor };
+/** إنشاء مادة جوه قسم المنسق (القسم مفروض من حسابه) */
+function createCourse(user, input, actor) {
+  const dept = deptOf(user);
+  if (!dept) return { ok: false, error: 'حسابك مش مربوط بقسم — راجع مدير البرنامج.' };
+  const code = String(input.code || '').trim().slice(0, 20);
+  const name = String(input.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!code || !name) return { ok: false, error: 'اكتب كود المادة واسمها.' };
+  const dup = db.prepare('SELECT id FROM lectures WHERE code = ?').get(code);
+  if (dup) return { ok: false, error: 'الكود ده مستخدم في مادة تانية.' };
+  const num = (v) => { const n = Number(String(v || '').trim()); return Number.isFinite(n) && n > 0 ? Math.min(400, Math.round(n)) : null; };
+  const level = String(input.level || '').trim().slice(0, 40) || null;
+  const info = db.prepare(`INSERT INTO lectures (code, name, level, department, planned_theory, planned_practical, planned_clinical)
+    VALUES (?,?,?,?,?,?,?)`).run(code, name, level, dept, num(input.planned_theory),
+  num(input.planned_practical), num(input.planned_clinical));
+  const lecture = C.getLecture(info.lastInsertRowid);
+  assignDoctors(user, lecture.id, input.teachers, actor);
+  audit.log(db, actor, 'dept.course.create', `${dept}:${code}`);
+  return { ok: true, lecture };
+}
+
+/** تعديل مادة من مواد القسم + إسناد دكاترة القسم عليها */
+function updateCourse(user, lectureId, input, actor) {
+  const lecture = C.getLecture(lectureId);
+  if (!lecture) return { ok: false, error: 'المادة غير موجودة.' };
+  if (!courseIds(user).has(Number(lecture.id))) return { ok: false, error: 'المادة دي مش من مواد قسمك.' };
+  const patch = {
+    code: input.code, name: input.name, level: input.level,
+    planned_theory: input.planned_theory, planned_practical: input.planned_practical, planned_clinical: input.planned_clinical
+  };
+  const out = C.update(lecture.id, patch, actor);
+  if (!out.ok) return out;
+  if (input.teachers !== undefined) assignDoctors(user, lecture.id, input.teachers, actor);
+  return { ok: true, lecture: C.getLecture(lecture.id) };
+}
+
+/** إسناد دكاترة القسم على المادة: الناقص بيتضاف واللي اتشال بيتشال — دكاترة القسم بس */
+function assignDoctors(user, lectureId, teacherIds, actor) {
+  const allowed = new Set(doctors(user).map((d) => Number(d.id)));
+  const want = new Set([].concat(teacherIds || []).map((x) => Number(x)).filter((n) => n > 0));
+  const outside = [...want].filter((id) => !allowed.has(id));
+  if (outside.length) return { ok: false, error: 'فيه دكاترة مش من قسمك.' };
+  const have = new Set(C.teachersOf(lectureId).map((t) => Number(t.id)));
+  want.forEach((id) => { if (!have.has(id)) C.addTeacher(lectureId, id, {}, actor); });
+  have.forEach((id) => { if (!want.has(id) && allowed.has(id)) C.removeTeacher(lectureId, id, actor); });
+  return { ok: true };
+}
+
+module.exports = {
+  deptOf, levelOf, courses, courseIds, canReadLecture, doctors, stats, createDoctor,
+  createCourse, updateCourse, assignDoctors
+};

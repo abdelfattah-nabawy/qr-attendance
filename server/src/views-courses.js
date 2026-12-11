@@ -86,6 +86,9 @@ function courseEditPage({ user, lecture, teachers, faculty, notice = null, error
                 ${['1', '2', '3', '4'].map((n) => `<option value="${n}"${String(lecture.level) === n ? ' selected' : ''}>الفرقة ${['الأولى', 'الثانية', 'الثالثة', 'الرابعة'][Number(n) - 1]}</option>`).join('')}
               </select></div>
             <div class="field"><label>القسم (اختياري)</label><input name="department" value="${esc(lecture.department || '')}" maxlength="80" placeholder="تمريض باطني"></div>
+            <div class="field"><label>جلسات نظري (خطة السنة)</label><input name="planned_theory" type="number" min="0" max="400" value="${esc(String(lecture.planned_theory || ''))}"></div>
+            <div class="field"><label>جلسات عملي (خطة السنة)</label><input name="planned_practical" type="number" min="0" max="400" value="${esc(String(lecture.planned_practical || ''))}"></div>
+            <div class="field"><label>جلسات إكلينيكي (خطة السنة)</label><input name="planned_clinical" type="number" min="0" max="400" value="${esc(String(lecture.planned_clinical || ''))}"></div>
             <button class="btn btn-p" type="submit">${icon('check')}حفظ البيانات</button>
           </form>
           <p class="tiny muted" style="margin:10px 0 0">تغيير الكود أو الاسم مش بيأثر على الجلسات ولا على الحضور — كلهم مرتبطين برقم المادة.</p>

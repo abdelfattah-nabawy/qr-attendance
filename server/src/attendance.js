@@ -257,6 +257,26 @@ function courseReport(lectureId) {
   const kindOf = (row) => String(row.kind || 'نظري');
   const limits = regulation.thresholdsFor(lecture);
 
+  /* الخطة السنوية: عدد جلسات مخططة لكل نوع. لو موجودة، النسبة بتتحسب عليها،
+     وبنحسب ساعات الجلسة من متوسط ساعات النوع اللي اتعمل فعلًا (افتراضي ساعة). */
+  const heldByKind = {};
+  closed.forEach((c) => {
+    const k = kindOf(c);
+    if (!heldByKind[k]) heldByKind[k] = { hours: 0, sessions: 0 };
+    heldByKind[k].hours += hoursOf(c);
+    heldByKind[k].sessions += 1;
+  });
+  const plannedOf = (k) => {
+    const n = Number(lecture[regulation.PLANNED_FIELD[k]] || 0);
+    const held = heldByKind[k];
+    const heldHours = held ? held.hours : 0;
+    if (!n) return { planned: 0, hours: 0, heldHours };
+    const per = held && held.sessions ? held.hours / held.sessions : 1;
+    return { planned: n, hours: Math.round(n * per * 10) / 10, heldHours };
+  };
+  const plan = {};
+  regulation.KINDS.forEach((k) => { plan[k] = plannedOf(k); });
+
   const excusedBy = new Map();
   excuses.approvedSessions(null, lecture.id).forEach((r) => {
     if (!excusedBy.has(r.student_id)) excusedBy.set(r.student_id, new Set());
@@ -286,20 +306,30 @@ function courseReport(lectureId) {
     });
 
     const perKind = Object.values(kinds).map((k) => {
-      const counted = Math.max(0, k.totalHours - k.excusedHours);
-      const absent = Math.max(0, counted - k.presentHours);
+      const plannedHours = plan[k.kind] && plan[k.kind].hours ? plan[k.kind].hours : 0;
+      /* الغياب بيتحسب من الجلسات اللي اتعملت فعلًا.
+         لو فيه خطة سنوية: النسبة على ساعات الخطة. لو مفيش: على الساعات المحسوبة (بعد الأعذار). */
+      const heldCounted = Math.max(0, k.totalHours - k.excusedHours);
+      const counted = heldCounted;
+      const absent = Math.max(0, heldCounted - k.presentHours);
+      const base = plannedHours > 0 ? plannedHours : counted;
       const st = regulation.statusFromHours({
-        totalHours: counted, absentHours: absent,
+        totalHours: base, absentHours: absent,
         rawAbsentHours: Math.max(0, k.totalHours - k.presentHours),
         rawTotalHours: k.totalHours, thresholds: limits
       });
-      return { kind: k.kind, hours: k.totalHours, countedHours: counted, absentHours: absent, absencePct: st.absencePct, status: st.status, label: st.label };
+      return {
+        kind: k.kind, hours: k.totalHours, plannedHours: base, countedHours: counted, absentHours: absent,
+        absencePct: st.absencePct, status: st.status, label: st.label
+      };
     });
 
+    const plannedTotal = Object.values(plan).reduce((n, p) => n + (p.hours || 0), 0);
     const countedHours = Math.max(0, totalHours - excusedHours);
     const absentHours = Math.max(0, countedHours - presentHours);
+    const baseTotal = plannedTotal > 0 ? plannedTotal : countedHours;
     const overall = regulation.statusFromHours({
-      totalHours: countedHours, absentHours, rawAbsentHours, rawTotalHours: totalHours, thresholds: limits
+      totalHours: baseTotal, absentHours, rawAbsentHours, rawTotalHours: totalHours, thresholds: limits
     });
     const worst = regulation.worstStatus([overall.status].concat(perKind.map((k) => k.status)));
     const statusMeta = regulation.STATUS[worst] || regulation.STATUS.ok;
@@ -314,7 +344,10 @@ function courseReport(lectureId) {
       total,
       counted: Math.max(0, total - excusedSet.size),
       excused: excusedSet.size,
-      hours: { total: totalHours, counted: countedHours, present: presentHours, absent: absentHours, excused: excusedHours },
+      hours: {
+        total: totalHours, planned: plannedTotal, counted: countedHours,
+        present: presentHours, absent: absentHours, excused: excusedHours
+      },
       kinds: perKind,
       pct: total ? Math.round((mine.size / total) * 100) : 0,
       absencePct: overall.absencePct,
@@ -339,6 +372,8 @@ function courseReport(lectureId) {
 
   return {
     lecture,
+    plan,
+    plannedTotal: Object.values(plan).reduce((n, p) => n + (p.hours || 0), 0),
     threshold: limit,
     sessions: { closed: total, open: openCount, list: closed },
     students,

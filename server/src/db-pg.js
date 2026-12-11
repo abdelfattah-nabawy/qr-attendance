@@ -41,6 +41,9 @@ try { db.prepare("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NU
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn1_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn2_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS deprive_pct INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_theory INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_practical INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_clinical INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS bound_device TEXT').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS password_hash TEXT').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS must_change_password INTEGER').run(); } catch (e) { /* موجود */ }

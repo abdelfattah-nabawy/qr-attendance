@@ -239,6 +239,19 @@ CREATE TABLE IF NOT EXISTS roster_conflicts (
 );
 CREATE INDEX IF NOT EXISTS idx_conflicts_open ON roster_conflicts(resolved_at, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS auto_warnings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL,
+  student_id TEXT NOT NULL,
+  level TEXT NOT NULL,
+  pct REAL,
+  absent_hours REAL,
+  total_hours REAL,
+  letter_id INTEGER,
+  created_at TEXT NOT NULL,
+  UNIQUE (lecture_id, student_id, level)
+);
+CREATE INDEX IF NOT EXISTS idx_auto_warnings_lecture ON auto_warnings(lecture_id);
 CREATE TABLE IF NOT EXISTS absence_warnings (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   lecture_id INTEGER NOT NULL,
@@ -500,6 +513,9 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('sessions', 'hours', 'REAL NOT NULL DEFAULT 1');
   addColumn('sessions', 'kind', "TEXT NOT NULL DEFAULT 'نظري'");
   addColumn('lectures', 'warn1_pct', 'INTEGER');
+  addColumn('lectures', 'planned_theory', 'INTEGER');
+  addColumn('lectures', 'planned_practical', 'INTEGER');
+  addColumn('lectures', 'planned_clinical', 'INTEGER');
   addColumn('students', 'bound_device', 'TEXT');
   addColumn('students', 'password_hash', 'TEXT');
   addColumn('students', 'must_change_password', 'INTEGER');

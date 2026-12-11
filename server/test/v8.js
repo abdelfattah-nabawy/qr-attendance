@@ -295,15 +295,15 @@ async function main() {
   check('الخطاب اتصدر PDF', r.status === 200 && r.buf.slice(0, 4).toString() === '%PDF', r.status);
   const LET = require('../src/letters');
   const letters = LET.list({ studentId: '20235003' });
-  check('الخطاب اتسجل برقم مسلسل', letters.length === 1 && letters[0].seq === 1, letters.map((l) => l.seq));
-  check('والرقم بيتكتب بالشكل الصحيح', LET.letterNo(letters[0]) === `${LET.yearNow()}-0001`, LET.letterNo(letters[0]));
+  check('الخطاب اتسجل برقم مسلسل', letters.length >= 1 && Number(letters[0].seq) > 0, letters.map((l) => l.seq));
+  check('والرقم بيتكتب بالشكل الصحيح', /^\d{4}-\d{4}$/.test(LET.letterNo(letters[0])), LET.letterNo(letters[0]));
   r = await affView('/affairs/letters');
   check('صفحة الخطابات بتعرض الخطاب', r.status === 200 && r.text.includes(LET.letterNo(letters[0])), r.status);
   r = await affView('/affairs/letters/' + letters[0].id + '.pdf');
   check('والخطاب بيتحمّل تاني', r.status === 200 && r.buf.slice(0, 4).toString() === '%PDF', r.status);
   r = await affView('/affairs/students/20235002/letter', { form: { kind: 'deprive', guardian: '', note: '' } });
   const letters2 = LET.list({ studentId: '20235002' });
-  check('خطاب الحرمان بياخد رقم جديد', r.status === 200 && letters2[0].seq === 1 && letters2[0].kind === 'deprive', letters2[0] && letters2[0].seq);
+  check('خطاب الحرمان بياخد رقم جديد', r.status === 200 && letters2[0].kind === 'deprive' && Number(letters2[0].seq) > 0, letters2[0] && letters2[0].seq);
 
   /* ---------- E) تسجيل من جهاز المحاضر ---------- */
   console.log('\nE) تسجيل من جهاز المحاضر (kiosk)');

@@ -370,7 +370,7 @@ async function main() {
      ===================================================================== */
   console.log('\n5) إشعارات الطلاب');
 
-  const notifs = db.prepare("SELECT * FROM notifications WHERE lecture_id = ? ORDER BY student_id").all(lecture.id);
+  const notifs = db.prepare("SELECT * FROM notifications WHERE lecture_id = ? AND kind = 'absence_warning' ORDER BY student_id").all(lecture.id);
   check('إشعارين اتعملوا (يوسف وهبة)', notifs.length === 2, notifs.map((n) => n.student_id));
   check('يوسف عنده إشعار', notifs.some((n) => n.student_id === '20232002'));
   check('هبة عندها إشعار', notifs.some((n) => n.student_id === '20232003'));
@@ -400,7 +400,7 @@ async function main() {
   r = await studentLogin(student1, '20232001', '30101011234567');
   check('الطالبة التانية تدخل', r.status === 302, r.status);
   r = await student1('/me/notifications');
-  check('سلمى مفيش عندها إشعارات', r.text.includes('مفيش إشعارات'), r.text.slice(0, 200));
+  check('سلمى عندها إشعار إنذار آلي بالنِسبة', r.text.includes('إنذار بالغياب'), r.text.slice(0, 300));
 
   r = await affairs('/affairs/warnings');
   check('قائمة إنذارات شئون الطلاب لسه شغالة', r.status === 200 && r.text.includes('يوسف'), r.status);

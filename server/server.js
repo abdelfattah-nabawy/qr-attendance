@@ -794,6 +794,7 @@ app.get('/affairs/warnings', studentAdmin, (req, res) => {
   res.send(VAff.affairsWarningsPage({
     user: req.user,
     report: ATT.report({ lecture: lectureFilter }),
+    autoWarnings: AUTO.list({ lectureId: lectureFilter, limit: 200 }),
     lectureFilter,
     notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null,
     error: req.query.e ? String(req.query.e).slice(0, 160) : null
@@ -1180,7 +1181,9 @@ app.get('/courses/:id', courseAdmin, (req, res) => renderCourse(req, res));
 
 app.post('/courses/:id', courseAdmin, (req, res) => {
   const result = C.update(req.params.id, {
-    code: req.body.code, name: req.body.name, level: req.body.level, department: req.body.department
+    code: req.body.code, name: req.body.name, level: req.body.level, department: req.body.department,
+    planned_theory: req.body.planned_theory, planned_practical: req.body.planned_practical,
+    planned_clinical: req.body.planned_clinical
   }, req.user);
   if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
   res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
@@ -1426,10 +1429,13 @@ app.post('/lectures', adminOnly, (req, res) => {
   if (!code || !name) return res.redirect('/lectures');
   const owner = req.body.owner_user_id ? Number(req.body.owner_user_id) : null;
   const ownerUser = owner ? U.byId(owner) : null;
-  const created = db.prepare('INSERT INTO lectures (code, name, level, department, lecturer, owner_user_id) VALUES (?,?,?,?,?,?)')
+  const num = (v) => { const n = Number(String(v || '').trim()); return Number.isFinite(n) && n > 0 ? Math.min(400, Math.round(n)) : null; };
+  const created = db.prepare(`INSERT INTO lectures (code, name, level, department, lecturer, owner_user_id,
+      planned_theory, planned_practical, planned_clinical) VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(code, name, String(req.body.level || '').trim().slice(0, 40) || null,
       String(req.body.department || '').trim().slice(0, 80) || null,
-      ownerUser ? ownerUser.name : null, ownerUser && ownerUser.role === 'faculty' ? ownerUser.id : null);
+      ownerUser ? ownerUser.name : null, ownerUser && ownerUser.role === 'faculty' ? ownerUser.id : null,
+      num(req.body.planned_theory), num(req.body.planned_practical), num(req.body.planned_clinical));
   if (ownerUser && ownerUser.role === 'faculty') C.attachOwner(created.lastInsertRowid, ownerUser.id, req.user);
   A.log(db, req.user, 'lecture.create', code);
   res.redirect('/lectures');
@@ -1589,6 +1595,7 @@ app.post('/session/:id/kiosk', teaching, loadOwnSession, (req, res) => {
     A.log(db, req.user, 'attendance.kiosk', `${session.id} +${added} -${removed}`);
   });
   tx();
+  if (session.lecture_id) { try { AUTO.run(session.lecture_id, req.user); } catch (e) { console.error('[إنذار آلي]', e.message); } }
   res.redirect('/session/' + session.id + '/kiosk?notice=' + encodeURIComponent(`اتسجل ${added} واتشال ${removed}.`));
 });
 
@@ -1682,8 +1689,9 @@ app.post('/api/session/:id/close', teaching, loadOwnSession, (req, res) => {
   const session = req.sessionRow;
   db.prepare("UPDATE sessions SET status = 'closed', closed_at = ? WHERE id = ?").run(nowIso(), session.id);
   A.log(db, req.user, 'session.close', session.id);
-  /* الجلسة اتقفلت = الغياب بقى نهائي، فبنحدّث إشعارات الطلاب */
+  /* الجلسة اتقفلت = الغياب بقى نهائي، فبنحدّث إشعارات الطلاب والإنذارات التلقائية */
   const warnings = session.lecture_id ? N.syncWarnings(session.lecture_id) : { created: 0 };
+  if (session.lecture_id) { try { AUTO.run(session.lecture_id, req.user); } catch (e) { console.error('[إنذار آلي]', e.message); } }
   N.sendPendingEmails().catch(() => {});
   res.json({ ok: true, warnings });
 });
@@ -1702,6 +1710,7 @@ app.post('/api/session/:id/mark', teaching, loadOwnSession, (req, res) => {
     VALUES (?,?,?,?,?,?,?)`).run(session.id, student.id, nowIso(), 'manual', null, clientIp(req),
     'تسجيل يدوي بواسطة ' + req.user.name + (reason ? ' — ' + reason : ''));
   A.log(db, req.user, 'attendance.manual', session.id + ':' + student.id + (reason ? ' — ' + reason : ''));
+  if (session.lecture_id) { try { AUTO.run(session.lecture_id, req.user); } catch (e) { console.error('[إنذار آلي]', e.message); } }
   res.json({ ok: true, totals: sessionTotals(session.id) });
 });
 
@@ -1721,6 +1730,7 @@ app.delete('/api/session/:id/mark/:sid', teaching, loadOwnSession, (req, res) =>
     A.log(db, req.user, 'attendance.void', `${session.id}:${req.params.sid} — ${reason}`);
   });
   tx();
+  if (session.lecture_id) { try { AUTO.run(session.lecture_id, req.user); } catch (e) { console.error('[إنذار آلي]', e.message); } }
   res.json({ ok: true, voided: true, reason, totals: sessionTotals(session.id) });
 });
 
@@ -1889,6 +1899,8 @@ app.post('/api/checkin', (req, res) => {
   const totals = sessionTotals(session.id);
   const row = db.prepare('SELECT checked_at FROM attendance WHERE session_id = ? AND student_id = ?').get(session.id, student.id);
 
+  if (session.lecture_id) { try { AUTO.run(session.lecture_id, null); } catch (e) { console.error('[إنذار آلي]', e.message); } }
+
   if (settings.deviceLock) {
     S.setDeviceLock({
       deviceKey: dKey,
@@ -1932,6 +1944,7 @@ const VD = require('./src/views-doctors');
 const DEPT = require('./src/dept');
 const VDept = require('./src/views-dept');
 const SETUP = require('./src/setup-links');
+const AUTO = require('./src/auto-warnings');
 const VSetup = require('./src/views-setup');
 const LETTERS = require('./src/letters');
 const PDF = require('./src/pdf');
@@ -2332,6 +2345,42 @@ app.post('/admin/setup-links', adminOnly, (req, res) => {
   }, req.user);
   if (!out.ok) return res.redirect('/admin/setup-links?e=' + encodeURIComponent(out.error));
   res.send(VSetup.setupAdminPage({ user: req.user, created: out, rows: SETUP.open(50) }));
+});
+
+/* ---------- منسق القسم: إنشاء وتعديل مواد القسم ---------- */
+app.get('/dept/courses/new', deptOnly, (req, res) => {
+  res.send(VDept.deptCourseFormPage({
+    user: req.user,
+    lecture: null,
+    doctors: DEPT.doctors(req.user).filter((d) => Number(d.active)),
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/dept/courses', deptOnly, (req, res) => {
+  const out = DEPT.createCourse(req.user, req.body, req.user);
+  if (!out.ok) return res.redirect('/dept/courses/new?e=' + encodeURIComponent(out.error));
+  res.redirect('/dept?notice=' + encodeURIComponent('تم إنشاء المادة ' + out.lecture.code + '.'));
+});
+
+app.get('/dept/courses/:id', deptOnly, (req, res) => {
+  const lecture = C.getLecture(req.params.id);
+  if (!lecture || !DEPT.canReadLecture(req.user, lecture)) {
+    return res.status(403).send(V.errorPage({ user: req.user, code: 403, message: 'المادة دي مش من مواد قسمك.' }));
+  }
+  res.send(VDept.deptCourseFormPage({
+    user: req.user,
+    lecture: { ...lecture, teachers: C.teachersOf(lecture.id) },
+    doctors: DEPT.doctors(req.user).filter((d) => Number(d.active)),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/dept/courses/:id', deptOnly, (req, res) => {
+  const out = DEPT.updateCourse(req.user, req.params.id, req.body, req.user);
+  if (!out.ok) return res.redirect('/dept/courses/' + encodeURIComponent(req.params.id) + '?e=' + encodeURIComponent(out.error));
+  res.redirect('/dept/courses/' + out.lecture.id + '?notice=' + encodeURIComponent('تم حفظ المادة.'));
 });
 
 /* ---------- errors ---------- */

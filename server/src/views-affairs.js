@@ -327,7 +327,7 @@ function affairsRosterPage({ user, lecture, roster, summary, notice }) {
 /* =======================================================================
    إنذارات الغياب
    ======================================================================= */
-function affairsWarningsPage({ user, report, lectureFilter, notice, error }) {
+function affairsWarningsPage({ user, report, lectureFilter, notice, error, autoWarnings = [] }) {
   const groups = report.groups.filter((g) => !lectureFilter || String(g.lecture.id) === String(lectureFilter));
 
   const block = (g) => {
@@ -377,6 +377,29 @@ function affairsWarningsPage({ user, report, lectureFilter, notice, error }) {
 
   const lectures = report.groups.map((g) => g.lecture);
 
+  /* الإنذارات الآلية بالنِسب (١٠٪ / ٢٥٪) — بتتعمل لوحدها أول ما النسبة تعدّي الحد */
+  const autoRows = (autoWarnings || []).map((w) => `
+    <tr>
+      <td><div class="cell-main">${esc(w.student_name || '—')}</div><div class="cell-sub num">${esc(w.student_id)}</div></td>
+      <td class="tiny">${esc(w.lecture_code || '')} — ${esc(w.lecture_name || '')}</td>
+      <td class="nowrap"><span class="badge ${w.level === 'deprive' ? 'b-bad' : 'b-warn'}">${w.level === 'deprive' ? 'حرمان' : 'إنذار'}</span></td>
+      <td class="nowrap num"><b>${w.pct}%</b></td>
+      <td class="nowrap tiny">${esc(String(w.created_at || '').slice(0, 10))}</td>
+      <td class="nowrap">${w.letter_id ? `<a class="btn btn-o btn-sm" href="/affairs/letters/${w.letter_id}.pdf" target="_blank">${icon('eye')}الخطاب</a>` : '—'}</td>
+    </tr>`).join('');
+
+  const autoBlock = `
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-h"><h3>${icon('alert')}إنذارات تلقائية بالنِسب</h3>
+        <span class="pill">${(autoWarnings || []).length} سجل</span></div>
+      <div class="card-b" style="overflow-x:auto">
+        ${autoRows ? `<table class="table compact">
+          <thead><tr><th>الطالب</th><th>المادة</th><th>النوع</th><th>النسبة</th><th>التاريخ</th><th>الخطاب</th></tr></thead>
+          <tbody>${autoRows}</tbody></table>`
+    : '<p class="muted small">مفيش إنذارات تلقائية لسه — بتتعمل لوحدها أول ما النسبة تعدّي ١٠٪ أو ٢٥٪.</p>'}
+      </div>
+    </div>`;
+
   return layout({
     title: 'إنذارات الغياب', user, active: 'warnings', wide: true,
     body: `
@@ -388,6 +411,7 @@ function affairsWarningsPage({ user, report, lectureFilter, notice, error }) {
     </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
     ${error ? `<div class="alert alert-err">${icon('alert')}<span>${esc(error)}</span></div>` : ''}
+    ${autoBlock}
     <div class="card" style="margin-bottom:18px">
       <div class="card-h"><h3>${icon('alert')}حد الإنذار</h3><span class="pill">الافتراضي ٣</span></div>
       <div class="card-b">

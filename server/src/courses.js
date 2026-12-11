@@ -69,6 +69,11 @@ function update(id, patch, actor) {
   const name = patch.name !== undefined ? String(patch.name).replace(/\s+/g, ' ').trim().slice(0, 120) : lecture.name;
   const level = patch.level !== undefined ? (String(patch.level).trim().slice(0, 40) || null) : lecture.level;
   const department = patch.department !== undefined ? (String(patch.department).trim().slice(0, 80) || null) : lecture.department;
+  const planned = (key) => {
+    if (patch[key] === undefined) return lecture[key] == null ? null : Number(lecture[key]);
+    const n = Number(String(patch[key]).trim());
+    return Number.isFinite(n) && n > 0 ? Math.min(400, Math.round(n)) : null;
+  };
 
   if (!code) return { ok: false, error: 'كود المادة مطلوب.' };
   if (!name) return { ok: false, error: 'اسم المادة مطلوب.' };
@@ -83,8 +88,10 @@ function update(id, patch, actor) {
   if ((department || null) !== (lecture.department || null)) changes.push('القسم: ' + (lecture.department || '—') + ' → ' + (department || '—'));
   if (!changes.length) return { ok: true, lecture, changed: false, changes };
 
-  db.prepare('UPDATE lectures SET code = ?, name = ?, level = ?, department = ? WHERE id = ?')
-    .run(code, name, level, department, lecture.id);
+  db.prepare(`UPDATE lectures SET code = ?, name = ?, level = ?, department = ?,
+      planned_theory = ?, planned_practical = ?, planned_clinical = ? WHERE id = ?`)
+    .run(code, name, level, department, planned('planned_theory'), planned('planned_practical'),
+      planned('planned_clinical'), lecture.id);
   audit.log(db, actor, 'course.edit', lecture.id + ' — ' + changes.join(' · '));
   return { ok: true, lecture: getLecture(lecture.id), changed: true, changes };
 }

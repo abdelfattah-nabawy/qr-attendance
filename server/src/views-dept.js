@@ -19,6 +19,7 @@ function deptPage({ user, data, notice = null, error = null }) {
       <td class="nowrap">
         <a class="btn btn-o btn-sm" href="/courses/${r.id}/deprived.pdf">${icon('down')}كشف المحرومين</a>
         <a class="btn btn-o btn-sm" href="/courses/${r.id}/export.xlsx">${icon('down')}Excel</a>
+        <a class="btn btn-o btn-sm" href="/dept/courses/${r.id}">${icon('key')}تعديل</a>
       </td>
     </tr>`).join('');
 
@@ -37,7 +38,10 @@ function deptPage({ user, data, notice = null, error = null }) {
     <div class="page-head">
       <div><h1>قسم ${esc(user.department || '—')}</h1>
         <p class="muted small">مواد القسم وإحصائياتها ودكاترته. بتشوف قسمك بس، وبتقدر تضيف دكاترة في قسمك.</p></div>
-      <a class="btn btn-p" href="/dept/doctors/new">${icon('plus')}دكتور جديد</a>
+      <div class="row" style="gap:8px">
+        <a class="btn btn-p" href="/dept/courses/new">${icon('plus')}مادة جديدة</a>
+        <a class="btn btn-o" href="/dept/doctors/new">${icon('plus')}دكتور جديد</a>
+      </div>
     </div>
     ${noticeBar(notice, error)}
     <div class="card">
@@ -129,4 +133,55 @@ function deptDoctorFormPage({ user, lectures = [], notice = null, error = null, 
   });
 }
 
-module.exports = { deptPage, deptDoctorFormPage };
+/** فورم مادة القسم: كود، اسم، فرقة، خطة الجلسات لكل نوع، ودكاترة القسم */
+function deptCourseFormPage({ user, lecture = null, doctors = [], notice = null, error = null }) {
+  const l = lecture || {};
+  const mine = new Set((l.teachers || []).map((t) => Number(t.id)));
+  const isNew = !lecture;
+  const doctorBox = doctors.length ? doctors.map((d) => `
+    <label class="chk" style="display:block;margin:4px 0">
+      <input type="checkbox" name="teachers" value="${d.id}"${mine.has(Number(d.id)) ? ' checked' : ''}>
+      ${esc(d.name)} <span class="tiny muted">— ${esc(d.title || '')}</span>
+    </label>`).join('') : '<p class="muted small">مفيش دكاترة في قسمك لسه.</p>';
+
+  return layout({
+    title: isNew ? 'مادة جديدة' : 'تعديل مادة', user, active: 'dept', wide: true,
+    body: `
+    <div class="page-head">
+      <div><h1>${isNew ? 'إضافة مادة في قسم ' + esc(user.department || '—') : 'تعديل ' + esc(l.code || '')}</h1>
+        <p class="muted small">خطة الجلسات السنوية لكل نوع هي اللي بتتحسب عليها نسبة الغياب.</p></div>
+      <a class="btn btn-o" href="/dept">رجوع للقسم</a>
+    </div>
+    ${notice ? `<div class="alert ok">${esc(notice)}</div>` : ''}${error ? `<div class="alert bad">${esc(error)}</div>` : ''}
+    <div class="card">
+      <div class="card-b">
+        <form method="post" action="${isNew ? '/dept/courses' : `/dept/courses/${l.id}`}">
+          <div class="form-grid">
+            <div class="field"><label>كود المادة</label>
+              <input name="code" value="${esc(l.code || '')}" required dir="ltr" maxlength="20"></div>
+            <div class="field"><label>اسم المادة</label>
+              <input name="name" value="${esc(l.name || '')}" required maxlength="120"></div>
+            <div class="field"><label>الفرقة</label>
+              <input name="level" value="${esc(l.level || '')}" placeholder="1 / 2 / 3 / 4"></div>
+          </div>
+          <div class="form-grid" style="margin-top:12px">
+            <div class="field"><label>جلسات نظري (خطة السنة)</label>
+              <input name="planned_theory" type="number" min="0" max="400" value="${esc(String(l.planned_theory || ''))}"></div>
+            <div class="field"><label>جلسات عملي</label>
+              <input name="planned_practical" type="number" min="0" max="400" value="${esc(String(l.planned_practical || ''))}"></div>
+            <div class="field"><label>جلسات إكلينيكي</label>
+              <input name="planned_clinical" type="number" min="0" max="400" value="${esc(String(l.planned_clinical || ''))}"></div>
+          </div>
+          <div class="field" style="margin-top:16px"><label>دكاترة القسم على المادة</label>
+            <div class="card" style="padding:12px;max-height:240px;overflow:auto">${doctorBox}</div>
+          </div>
+          <div class="row" style="gap:10px;margin-top:16px">
+            <button class="btn btn-p">${icon('check')}${isNew ? 'إنشاء المادة' : 'حفظ'}</button>
+          </div>
+        </form>
+      </div>
+    </div>`
+  });
+}
+
+module.exports = { deptPage, deptDoctorFormPage, deptCourseFormPage };

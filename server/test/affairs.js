@@ -310,12 +310,14 @@ async function main() {
   await close(s3);
 
   r = await affairs('/affairs/warnings');
+  /* القايمة اليدوية بتيجي بعد بلوك الإنذارات التلقائية بالنِسب */
+  const manualPart = () => String(r.text.split('حد الإنذار')[1] || r.text);
   check('صفحة الإنذارات تفتح', r.status === 200 && r.text.includes('إنذارات الغياب'), r.status);
   check('الحد الافتراضي ٣', r.text.includes('value="3"'), (r.text.match(/value="\d+"/) || [])[0]);
   check('هدى ظهرت عند ٣ غياب', r.text.includes('هدى كمال منصور'));
   check('وعدد غيابها ٣', /<b class="num">3<\/b> <span class="muted">غياب<\/span>/.test(r.text));
-  check('كريم (٢ غياب) لسه مش في القائمة', !r.text.includes('كريم فتحي الشريف'));
-  check('منة (١ غياب) مش في القائمة', !r.text.includes('منة الله عادل حسن'));
+  check('كريم (٢ غياب) لسه مش في القائمة', !manualPart().includes('كريم فتحي الشريف'));
+  check('منة (١ غياب) مش في القائمة', !manualPart().includes('منة الله عادل حسن'));
   check('أحمد (٠ غياب) مش في القائمة', !r.text.includes('أحمد سامي عبد الرحمن'));
 
   r = await affairs('/affairs/warnings/export.csv');
@@ -329,7 +331,7 @@ async function main() {
   r = await affairs('/affairs/warnings');
   check('كريم ظهر بعد الغياب التالت (تحديث لحظي)', r.text.includes('كريم فتحي الشريف'));
   check('هدى عند ٤ غياب', /<b class="num">4<\/b> <span class="muted">غياب<\/span>/.test(r.text));
-  check('منة (٢ غياب) لسه مش في القائمة', !r.text.includes('منة الله عادل حسن'));
+  check('منة (٢ غياب) لسه مش في القائمة', !manualPart().includes('منة الله عادل حسن'));
 
   /* تسجيل إصدار الإنذار */
   r = await affairs('/affairs/warnings/' + C.id + '/30100002/issue', { method: 'POST' });
@@ -348,7 +350,7 @@ async function main() {
   r = await affairs('/affairs/warnings');
   check('الحد الجديد ظاهر', r.text.includes('value="2"'));
   check('كريم (٣) وهدى (٤) لسه في القائمة', r.text.includes('كريم فتحي الشريف') && r.text.includes('هدى كمال منصور'));
-  check('منة (١ غياب) لسه بره القائمة عند الحد ٢', !r.text.includes('منة الله عادل حسن'));
+  check('منة (١ غياب) لسه بره القائمة عند الحد ٢', !manualPart().includes('منة الله عادل حسن'));
   check('أحمد (٠ غياب) بره القائمة', !r.text.includes('أحمد سامي عبد الرحمن'));
   check('الحد محفوظ في القاعدة', db.prepare("SELECT value FROM meta WHERE key = 'absence.threshold'").get().value === '2');
 

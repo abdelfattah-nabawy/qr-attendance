@@ -540,7 +540,7 @@ async function main() {
      ===================================================================== */
   console.log('\n5) إشعارات الإيميل');
 
-  const warnings = db.prepare('SELECT * FROM notifications ORDER BY id').all();
+  const warnings = db.prepare("SELECT * FROM notifications WHERE kind = 'absence_warning' ORDER BY id").all();
   check('إنذارات الغياب اتعملت جوه التطبيق', warnings.length >= 2, warnings.length);
   check('إنذار واحد لكل طالب ومادة', new Set(warnings.map((w) => w.student_id)).size === warnings.length);
 

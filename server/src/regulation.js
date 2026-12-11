@@ -201,7 +201,11 @@ function removeDepartment(id, actor) {
   return { ok: true };
 }
 
+/** خطة الجلسات لكل نوع → عمودها في جدول المواد */
+const PLANNED_FIELD = { 'نظري': 'planned_theory', 'عملي': 'planned_practical', 'إكلينيكي': 'planned_clinical' };
+
 module.exports = {
+  PLANNED_FIELD,
   KEYS, DEFAULTS, STATUS, KINDS,
   collegeThresholds, thresholdsFor, thresholds, setThresholds, setCourseThresholds,
   statusFromHours, statusFor, worstStatus,
