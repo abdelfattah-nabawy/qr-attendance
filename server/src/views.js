@@ -64,6 +64,7 @@ function navFor(user) {
       ['/admin/staff/import', 'import', 'استيراد حسابات'],
       ['/timetable', 'timetable', 'الجدول'],
       ['/stats', 'stats', 'الإحصائيات'],
+      ['/admin/setup-links', 'setup', 'روابط الإعداد'],
       ['/admin/system', 'system', 'النظام']
     ];
   }

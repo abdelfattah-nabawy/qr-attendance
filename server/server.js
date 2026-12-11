@@ -1931,6 +1931,8 @@ const DOC = require('./src/doctors');
 const VD = require('./src/views-doctors');
 const DEPT = require('./src/dept');
 const VDept = require('./src/views-dept');
+const SETUP = require('./src/setup-links');
+const VSetup = require('./src/views-setup');
 const LETTERS = require('./src/letters');
 const PDF = require('./src/pdf');
 
@@ -2283,6 +2285,53 @@ app.post('/dept/doctors', deptOnly, (req, res) => {
     password: out.password,
     notice: 'تم إنشاء حساب الدكتور — سلّمه كلمة المرور المؤقتة.'
   }));
+});
+
+/* ---------- روابط إعداد كلمة المرور (من غير تسجيل دخول) ---------- */
+app.get('/setup/:token', (req, res) => {
+  const check = SETUP.verify(req.params.token);
+  if (!check.ok) return res.status(410).send(VSetup.setupPage({ token: req.params.token, state: check.reason }));
+  res.send(VSetup.setupPage({ token: req.params.token, state: 'ok', account: check.account }));
+});
+
+app.post('/setup/:token', (req, res) => {
+  const out = SETUP.consume(req.params.token, req.body.password, req.body.confirm);
+  if (!out.ok) {
+    if (['invalid', 'used', 'expired', 'account'].includes(out.reason)) {
+      return res.status(410).send(VSetup.setupPage({ token: req.params.token, state: out.reason }));
+    }
+    const check = SETUP.verify(req.params.token);
+    return res.status(400).send(VSetup.setupPage({
+      token: req.params.token, state: 'ok',
+      account: check.ok ? check.account : null, error: out.error
+    }));
+  }
+  const loginPath = out.kind === 'student' ? '/student/login' : '/login';
+  res.send(VSetup.setupPage({
+    token: req.params.token, state: 'done',
+    notice: 'تم ضبط كلمة المرور. تقدر تدخل بيها دلوقتي من ' + loginPath
+  }));
+});
+
+app.get('/admin/setup-links', adminOnly, (req, res) => {
+  res.send(VSetup.setupAdminPage({
+    user: req.user,
+    rows: SETUP.open(50),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/admin/setup-links', adminOnly, (req, res) => {
+  const base = (config.publicUrl || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const out = SETUP.create({
+    username: String(req.body.username || '').trim() || null,
+    studentId: String(req.body.student || '').trim() || null,
+    hours: req.body.hours,
+    base
+  }, req.user);
+  if (!out.ok) return res.redirect('/admin/setup-links?e=' + encodeURIComponent(out.error));
+  res.send(VSetup.setupAdminPage({ user: req.user, created: out, rows: SETUP.open(50) }));
 });
 
 /* ---------- errors ---------- */

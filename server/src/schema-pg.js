@@ -138,6 +138,17 @@ const PG_SCHEMA = [
     error TEXT
   )`,
   'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)',
+  `CREATE TABLE IF NOT EXISTS setup_tokens (
+    id SERIAL PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    user_id INTEGER,
+    student_id TEXT,
+    label TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_by TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS attendance_voids (
     id SERIAL PRIMARY KEY,
     session_id TEXT NOT NULL,
