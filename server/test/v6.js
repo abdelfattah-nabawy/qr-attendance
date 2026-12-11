@@ -270,7 +270,7 @@ async function main() {
     try { const r = await fetch(BASE + '/healthz'); if (r.ok) break; } catch (e) {}
     await sleep(120);
   }
-  const health = await (await fetch(BASE + '/healthz')).json();
+  const health = await (await fetch(BASE + '/healthz/detail')).json();
   check('السيرفر يعمل', health.ok === true, health);
   check('إيميل الإشعارات مفعّل لما SMTP مضبوط', health.notifyEmail === true, health.notifyEmail);
   check('الملخص الأسبوعي مفعّل', health.weeklyEmail === true, health.weeklyEmail);
@@ -619,7 +619,7 @@ async function main() {
   let offHealth = null;
   for (let i = 0; i < 150; i++) {
     try {
-      const res = await fetch(offBase + '/healthz');
+      const res = await fetch(offBase + '/healthz/detail');
       if (res.ok) { offHealth = await res.json(); break; }
     } catch (e) {}
     await sleep(120);

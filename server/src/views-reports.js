@@ -58,7 +58,7 @@ function courseReportPage({ user, report, base = '/affairs/reports', notice = nu
   const { lecture, students, atLimit, sessions, summary, threshold } = report;
 
   const rows = students.map((s, i) => `
-    <tr class="${s.atLimit ? 'row-warn' : ''}">
+    <tr class="${s.status !== 'ok' ? 'row-warn' : ''}">
       <td class="num nowrap">${i + 1}</td>
       <td class="num nowrap">${esc(s.id)}</td>
       <td><div class="cell-main">${esc(s.name)}</div></td>
@@ -71,7 +71,8 @@ function courseReportPage({ user, report, base = '/affairs/reports', notice = nu
           <div class="bar grow"><i style="width:${s.pct}%"></i></div>
         </div>
       </td>
-      <td class="nowrap">${s.atLimit ? '<span class="badge b-bad">وصل حد الغياب</span>' : '<span class="badge b-ok">منتظم</span>'}</td>
+      <td class="nowrap"><span class="badge ${s.statusBadge || 'b-ok'}">${esc(s.statusLabel || 'منتظم')}</span></td>
+      <td class="num nowrap">${s.absencePct}%</td>
     </tr>`).join('');
 
   const limitRows = atLimit.map((s) => `
@@ -114,7 +115,7 @@ function courseReportPage({ user, report, base = '/affairs/reports', notice = nu
     ${statRow([
       ['users', 'طلاب المادة', students.length, ''],
       ['chart', 'متوسط الحضور', summary.avgPct + '%', ''],
-      ['alert', 'وصلوا حد الغياب', atLimit.length, 'غياب ' + threshold + ' أو أكثر'],
+      ['alert', 'إنذارات/حرمان مستحق', atLimit.length, 'حسب نِسب اللائحة'],
       ['clock', 'جلسات مفتوحة', sessions.open, 'غير محسوبة']
     ])}
 
@@ -122,8 +123,8 @@ function courseReportPage({ user, report, base = '/affairs/reports', notice = nu
       <div class="card-h"><h3>${icon('list')}حضور الطلاب</h3><span class="pill">${students.length} طالب</span></div>
       <div class="card-b" style="padding:0">
         <table class="table compact">
-          <thead><tr><th>م</th><th>الرقم الجامعي</th><th>اسم الطالب</th><th>المجموعة</th><th>حضور</th><th>غياب</th><th>النسبة</th><th>الحالة</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="8" class="empty">المادة لسه ملهاش كشف طلاب.</td></tr>'}</tbody>
+          <thead><tr><th>م</th><th>الرقم الجامعي</th><th>اسم الطالب</th><th>المجموعة</th><th>حضور</th><th>غياب</th><th>حضور %</th><th>الحالة</th><th>غياب %</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="9" class="empty">المادة لسه ملهاش كشف طلاب.</td></tr>'}</tbody>
         </table>
       </div>
     </div>
@@ -159,6 +160,8 @@ function timetablePage({ user, slots, lectures, notice = null, error = null, tod
       <td class="nowrap num">${esc(s.start_time)}${s.end_time ? ' — ' + esc(s.end_time) : ''}</td>
       <td><div class="cell-main">${esc(s.lecture_code)} — ${esc(s.lecture_name)}</div>
         <div class="cell-sub">${esc(s.owner_name || 'من غير عضو هيئة تدريس')}</div></td>
+      <td class="nowrap">${esc(s.kind || 'نظري')}</td>
+      <td class="nowrap num">${Number(s.hours) > 0 ? Number(s.hours) : 1}</td>
       <td class="nowrap">${esc(s.hall || '—')}</td>
       <td class="nowrap">${s.active ? '<span class="badge b-ok">مفعّل</span>' : '<span class="badge b-mute">موقوف</span>'}</td>
       <td class="nowrap noprint">
@@ -202,6 +205,14 @@ function timetablePage({ user, slots, lectures, notice = null, error = null, tod
           <div class="field"><label>من</label><input name="start_time" type="time" required value="08:30"></div>
           <div class="field"><label>إلى</label><input name="end_time" type="time" value="10:00"></div>
           <div class="field"><label>القاعة</label><input name="hall" placeholder="مدرج أ" maxlength="60"></div>
+          <div class="field"><label>النوع</label>
+            <select name="kind">
+              <option value="نظري">نظري</option>
+              <option value="عملي">عملي</option>
+              <option value="إكلينيكي">إكلينيكي</option>
+            </select></div>
+          <div class="field" style="max-width:110px"><label>عدد الساعات</label>
+            <input name="hours" type="number" min="0.5" max="12" step="0.5" value="2"></div>
           <button class="btn btn-p" type="submit">${icon('plus')}إضافة</button>
         </form>
       </div>
@@ -211,7 +222,7 @@ function timetablePage({ user, slots, lectures, notice = null, error = null, tod
       <div class="card-h"><h3>${icon('cal')}المواعيد</h3><span class="pill">${slots.length}</span></div>
       <div class="card-b" style="padding:0">
         <table class="table">
-          <thead><tr><th>اليوم</th><th>الوقت</th><th>المادة</th><th>القاعة</th><th>الحالة</th><th></th></tr></thead>
+          <thead><tr><th>اليوم</th><th>الوقت</th><th>المادة</th><th>النوع</th><th>الساعات</th><th>القاعة</th><th>الحالة</th><th></th></tr></thead>
           <tbody>${rows || '<tr><td colspan="6" class="empty">مفيش مواعيد لسه — ضيف أول ميعاد من الفورم فوق.</td></tr>'}</tbody>
         </table>
       </div>

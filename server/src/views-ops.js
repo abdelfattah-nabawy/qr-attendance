@@ -129,7 +129,7 @@ function statsPage({ user, data, notice = null }) {
 /* =======================================================================
    النظام: النسخ الاحتياطي + حالة الإيميل
    ======================================================================= */
-function systemPage({ user, backup, backups, email, weekly, thresholds = null, notice = null, error = null, demo = null }) {
+function systemPage({ user, backup, backups, email, weekly, thresholds = null, notice = null, error = null, demo = null, outbox = null }) {
   const demoBox = `
     <div class="card" style="margin-top:16px">
       <div class="card-h"><h3>البيانات التجريبية</h3>
@@ -145,6 +145,27 @@ function systemPage({ user, backup, backups, email, weekly, thresholds = null, n
             <button class="btn btn-o btn-sm">${icon('x')}احذف كل التجريبي</button>
           </form>
         </div>
+      </div>
+    </div>`;
+
+  const outboxRows = ((outbox && outbox.rows) || []).map((o) => `
+    <tr>
+      <td><div class="cell-main">${esc(o.student_name || '—')}</div><div class="cell-sub num">${esc(o.student_id || '')}</div></td>
+      <td class="nowrap">${o.kind === 'deprive' ? 'حرمان' : 'إنذار'}</td>
+      <td class="tiny">${esc(o.body || '')}</td>
+      <td class="nowrap tiny">${esc(String(o.created_at || '').slice(0, 16).replace('T', ' '))}</td>
+      <td class="nowrap"><span class="badge b-warn">مستنية إرسال</span></td>
+    </tr>`).join('');
+
+  const outboxBox = `
+    <div class="card" style="margin-top:16px">
+      <div class="card-h"><h3>طابور الإرسال الخارجي</h3>
+        <span class="pill">${outbox ? outbox.pending : 0} رسالة مستنية</span></div>
+      <div class="card-b" style="padding:0">
+        ${outboxRows ? `<table class="table compact">
+          <thead><tr><th>الطالب</th><th>النوع</th><th>النص</th><th>التاريخ</th><th>الحالة</th></tr></thead>
+          <tbody>${outboxRows}</tbody></table>`
+        : `<div class="card-b"><p class="small muted" style="margin:0">مفيش رسائل مستنية. أول ما طالب يعدّي حد الإنذار بيتحفظ هنا سطر جاهز للواتساب أو SMS، لحد ما يتربط مزوّد إرسال.</p></div>`}
       </div>
     </div>`;
 
@@ -183,6 +204,7 @@ function systemPage({ user, backup, backups, email, weekly, thresholds = null, n
     </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
     ${demoBox}
+    ${outboxBox}
     <div class="card" style="margin-bottom:16px">
       <div class="card-h"><h3>عتبات اللائحة (الكلية)</h3>
         <span class="tiny muted">${thresholds ? `الحالي: ${thresholds.warn1}% · ${thresholds.warn2}% · ${thresholds.deprive}%` : ''}</span></div>

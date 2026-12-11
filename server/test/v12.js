@@ -181,7 +181,7 @@ async function main() {
   r = await am('/courses');
   check('شئون الطلاب بيديروا المواد', r.status === 200, r.status);
   r = await am('/affairs/warnings');
-  check('وصفحة الإنذارات فيها الإنذارات التلقائية', r.status === 200 && r.text.includes('إنذارات تلقائية'), r.status);
+  check('وصفحة الإنذارات بتعرض الحالة من المحرك الآلي', r.status === 200 && r.text.includes('نسبة الغياب') && r.text.includes('/affairs/letters/'), r.status);
   r = await am('/courses/' + lec.id);
   check('وبيفتحوا المادة', r.status === 200, r.status);
 

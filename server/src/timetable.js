@@ -14,6 +14,7 @@
  * التوقيت: بتوقيت config.tz (أفريقيا/القاهرة افتراضيًا) مش توقيت السيرفر.
  */
 const { db } = require('./db');
+const REG_KINDS = ['نظري', 'عملي', 'إكلينيكي'];
 const config = require('./config');
 const audit = require('./audit');
 const T = require('./tokens');
@@ -56,7 +57,7 @@ function getSlot(id) {
   return db.prepare('SELECT * FROM timetable_slots WHERE id = ?').get(Number(id));
 }
 
-function addSlot({ lectureId, dayOfWeek, startTime, endTime, hall }, actor) {
+function addSlot({ lectureId, dayOfWeek, startTime, endTime, hall, kind, hours }, actor) {
   const lecture = db.prepare('SELECT * FROM lectures WHERE id = ?').get(Number(lectureId));
   if (!lecture) return { ok: false, error: 'المادة غير موجودة.' };
   const day = Number(dayOfWeek);
@@ -71,10 +72,13 @@ function addSlot({ lectureId, dayOfWeek, startTime, endTime, hall }, actor) {
     .get(lecture.id, day, toHHMM(start));
   if (clash) return { ok: false, error: 'فيه ميعاد بنفس اليوم والوقت للمادة دي بالفعل.' };
 
-  const info = db.prepare(`INSERT INTO timetable_slots (lecture_id, day_of_week, start_time, end_time, hall, active, created_by)
-    VALUES (?,?,?,?,?,1,?)`)
+  const slotKind = REG_KINDS.includes(String(kind)) ? String(kind) : 'نظري';
+  const slotHours = Math.min(12, Math.max(0.5, Number(hours) || 2));
+  const info = db.prepare(`INSERT INTO timetable_slots
+    (lecture_id, day_of_week, start_time, end_time, hall, kind, hours, active, created_by)
+    VALUES (?,?,?,?,?,?,?,1,?)`)
     .run(lecture.id, day, toHHMM(start), end == null ? null : toHHMM(end),
-      String(hall || '').trim().slice(0, 60) || null, actor && actor.id ? actor.id : null);
+      String(hall || '').trim().slice(0, 60) || null, slotKind, slotHours, actor && actor.id ? actor.id : null);
   audit.log(db, actor, 'timetable.add', `${lecture.code} ${DAY_NAMES[day]} ${toHHMM(start)}`);
   return { ok: true, id: info.lastInsertRowid };
 }
@@ -134,11 +138,12 @@ function openDueSessions(now = new Date()) {
     const id = T.randomId(6);
     db.prepare(`INSERT INTO sessions
       (id, lecture_id, title, hall, lecturer_name, status, token_secret, settings, geo_lat, geo_lng, geo_label,
-       opened_at, created_by, timetable_slot_id, auto_opened)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`)
+       opened_at, created_by, timetable_slot_id, auto_opened, kind, hours)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
       .run(id, slot.lecture_id, `${slot.lecture_name} — ${slot.start_time}`,
         slot.hall || null, null, 'open', T.newSecret(), sessionSettings(),
-        config.hallLat, config.hallLng, 'القاعة', now.toISOString(), slot.owner_user_id, slot.id);
+        config.hallLat, config.hallLng, 'القاعة', now.toISOString(), slot.owner_user_id, slot.id,
+        String(slot.kind || 'نظري'), Number(slot.hours) > 0 ? Number(slot.hours) : 1);
     audit.log(db, { username: 'system', role: 'system' }, 'session.auto_open', `${id} ${slot.lecture_code} ${slot.start_time}`);
     opened.push({ id, lecture_id: slot.lecture_id, slot_id: slot.id, title: slot.lecture_name });
   });

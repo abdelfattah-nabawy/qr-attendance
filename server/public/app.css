@@ -71,6 +71,11 @@ code{background:#f1f5f9;border:1px solid var(--line);border-radius:6px;padding:1
 .btn-lg{height:46px;padding:0 22px;font-size:15px;border-radius:12px}
 .btn-block{width:100%}
 .btn:disabled{opacity:.55;cursor:not-allowed}
+.logout-form{margin:0;display:inline-flex}
+.logoutbtn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.logoutbtn svg{width:15px;height:15px}
+.lo-sub{font-weight:600;opacity:.75}
+@media (max-width:560px){ .logoutbtn .lo-sub{display:none} }
 .iconbtn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--muted);border:1px solid transparent}
 .iconbtn:hover{background:#f1f5f9;color:var(--ink)}
 
@@ -216,7 +221,8 @@ code{background:#f1f5f9;border:1px solid var(--line);border-radius:6px;padding:1
 
 /* ---------- student check-in ---------- */
 .stu-wrap{min-height:100vh;display:grid;grid-template-rows:auto 1fr auto;padding-bottom:30px}
-.stu-top{padding:16px 18px;display:flex;align-items:center;justify-content:center}
+.stu-top{padding:12px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:40;
+  background:rgba(248,250,252,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 .stu-main{display:grid;place-items:center;padding:6px 16px 24px}
 .stu-card{width:100%;background:#fff;border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow-lg);overflow:hidden}
 .stu-head{padding:20px 22px 18px;color:#fff;background:linear-gradient(150deg,#0e2434,#0b2b2b);position:relative;overflow:hidden}

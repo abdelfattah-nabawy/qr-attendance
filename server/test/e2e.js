@@ -124,7 +124,7 @@ async function main() {
     try { const r = await fetch(BASE + '/healthz'); if (r.ok) break; } catch (e) {}
     await sleep(120);
   }
-  const health = await (await fetch(BASE + '/healthz')).json();
+  const health = await (await fetch(BASE + '/healthz/detail')).json();
   check('السيرفر يعمل', health.ok === true, health);
 
   const db = require('./pg-helpers').openDb(DB);
@@ -521,7 +521,7 @@ async function main() {
     try { const h = await fetch(`http://127.0.0.1:${PORT + 1}/healthz`); if (h.ok) break; } catch (e) {}
     await sleep(120);
   }
-  const health2 = await (await fetch(`http://127.0.0.1:${PORT + 1}/healthz`)).json();
+  const health2 = await (await fetch(`http://127.0.0.1:${PORT + 1}/healthz/detail`)).json();
   check('بعد إعادة التشغيل: مفيش تكرار للحسابات التجريبية', health2.demo <= 9, health2.demo);
   server2.kill('SIGTERM');
   await sleep(200);

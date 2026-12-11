@@ -282,6 +282,21 @@ CREATE TABLE IF NOT EXISTS timetable_slots (
 );
 CREATE INDEX IF NOT EXISTS idx_slots_day ON timetable_slots(day_of_week, start_time);
 
+CREATE TABLE IF NOT EXISTS outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id TEXT,
+  lecture_id INTEGER,
+  kind TEXT,
+  channel TEXT NOT NULL DEFAULT 'whatsapp',
+  target TEXT,
+  body TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  status TEXT NOT NULL DEFAULT 'pending',
+  sent_at TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, id);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
@@ -516,6 +531,8 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('lectures', 'planned_theory', 'INTEGER');
   addColumn('sessions', 'is_demo', 'INTEGER');
   addColumn('excuses', 'is_demo', 'INTEGER');
+  addColumn('timetable_slots', 'kind', 'TEXT');
+  addColumn('timetable_slots', 'hours', 'REAL');
   addColumn('enrollments', 'is_demo', 'INTEGER');
   addColumn('attendance', 'is_demo', 'INTEGER');
   addColumn('lectures', 'planned_practical', 'INTEGER');

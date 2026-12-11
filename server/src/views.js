@@ -132,7 +132,8 @@ ${user ? `<header class="topbar"><div class="topbar-in">
   ${nav}
   <div class="grow"></div>
   <a class="userchip" href="/password" title="تغيير كلمة المرور"><span class="av">${esc(initials(user.name))}</span><span><span class="nm">${esc(user.name)}</span>${user.name === roleLabel(user.role) ? '' : `<span class="rl">${esc(roleLabel(user.role))}</span>`}</span></a>
-  <form method="post" action="/logout"><button class="iconbtn" title="خروج">${icon('out')}</button></form>
+  <form method="post" action="/logout" class="logout-form"><button class="btn btn-o btn-sm logoutbtn" type="submit"
+    aria-label="خروج / تغيير الحساب" title="خروج / تغيير الحساب">${icon('out')}<span class="lo-tx">خروج</span><span class="lo-sub">/ تغيير الحساب</span></button></form>
 </div></header>` : ''}
 <main class="shell${wide ? ' wide' : ''}">${body}</main>
 <div class="toast" id="toast"><span id="toast-tx"></span></div>

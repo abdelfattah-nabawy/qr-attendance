@@ -313,69 +313,35 @@ async function main() {
   await close(s3);
 
   r = await affairs('/affairs/warnings');
-  /* القايمة اليدوية بتيجي بعد بلوك الإنذارات التلقائية بالنِسب */
-  const manualPart = () => String(r.text.split('حد الإنذار')[1] || r.text);
   check('صفحة الإنذارات تفتح', r.status === 200 && r.text.includes('إنذارات الغياب'), r.status);
-  check('الحد الافتراضي ٣', r.text.includes('value="3"'), (r.text.match(/value="\d+"/) || [])[0]);
-  check('هدى ظهرت عند ٣ غياب', r.text.includes('هدى كمال منصور'));
-  check('وعدد غيابها ٣', /<b class="num">3<\/b> <span class="muted">غياب<\/span>/.test(r.text));
-  check('كريم (٢ غياب) لسه مش في القائمة', !manualPart().includes('كريم فتحي الشريف'));
-  check('منة (١ غياب) مش في القائمة', !manualPart().includes('منة الله عادل حسن'));
+  check('الحساب بالنسبة مش بعدد الغياب', r.text.includes('نسبة الغياب') && !r.text.includes('حد الإنذار لازم'), r.status);
+  check('هدى ظهرت (٤ غياب = ١٠٠٪)', r.text.includes('هدى كمال منصور') && r.text.includes('100%'));
+  check('كريم ظهر بنسبة غياب محسوبة', r.text.includes('كريم فتحي الشريف') && r.text.includes('66.7%'));
+  check('منة ظهرت بنسبة غياب محسوبة', r.text.includes('منة الله عادل حسن') && r.text.includes('33.3%'));
   check('أحمد (٠ غياب) مش في القائمة', !r.text.includes('أحمد سامي عبد الرحمن'));
+  check('الحالة جاية من اللائحة', r.text.includes('محروم') || r.text.includes('إنذار'));
 
   r = await affairs('/affairs/warnings/export.csv');
-  check('تصدير الإنذارات فيه هدى', r.status === 200 && r.text.includes('30100002') && r.text.includes('هدى كمال منصور'), r.status);
-  check('والتصدير مش فيه كريم', !r.text.includes('30100003'));
+  check('تصدير الإنذارات بالنِسب', r.status === 200 && r.text.includes('30100002') && r.text.includes('100%'), r.status);
+  check('والتصدير مش فيه أحمد', !r.text.includes('30100001'));
 
-  /* جلسة ٤: كريم غايب كمان → ٣ غياب، بيظهر على طول */
-  let s4 = await openSession('محاضرة ٤');
-  await mark(s4, '30100001'); await mark(s4, '30100004');
-  await close(s4);
+  /* محرك واحد: الخطاب الآلي + الإشعار + طابور الإرسال */
+  r = await affairs('/affairs/warnings/' + C.id + '/issue-all', { method: 'POST' });
+  check('إصدار الخطابات المستحقة', r.status === 302, r.status);
+  const aw = db.prepare('SELECT * FROM auto_warnings WHERE lecture_id = ? AND student_id = ? ORDER BY id DESC').get(C.id, '30100002');
+  check('هدى اتسجل لها خطاب آلي', !!aw, aw && aw.level);
+  check('الخطاب اترقّم في سجل الخطابات', !!(aw && aw.letter_id) &&
+    !!db.prepare('SELECT id FROM letters WHERE id = ?').get(aw ? aw.letter_id : 0));
+  const outboxRow = db.prepare("SELECT * FROM outbox WHERE student_id = '30100002' AND status = 'pending' ORDER BY id DESC").get();
+  check('واتحفظ في طابور الإرسال الخارجي', !!outboxRow, outboxRow && outboxRow.body);
+  check('ووصلها إشعار في حسابها', !!db.prepare("SELECT id FROM notifications WHERE student_id = '30100002'").get());
   r = await affairs('/affairs/warnings');
-  check('كريم ظهر بعد الغياب التالت (تحديث لحظي)', r.text.includes('كريم فتحي الشريف'));
-  check('هدى عند ٤ غياب', /<b class="num">4<\/b> <span class="muted">غياب<\/span>/.test(r.text));
-  check('منة (٢ غياب) لسه مش في القائمة', !manualPart().includes('منة الله عادل حسن'));
+  check('الصفحة فيها لينك الخطاب', r.text.includes('/affairs/letters/'));
 
-  /* تسجيل إصدار الإنذار */
-  r = await affairs('/affairs/warnings/' + C.id + '/30100002/issue', { method: 'POST' });
-  check('تسجيل إصدار الإنذار', r.status === 302, r.status);
-  const warningRow = db.prepare('SELECT * FROM absence_warnings WHERE lecture_id = ? AND student_id = ?').get(C.id, '30100002');
-  check('الإنذار محفوظ باسم شئون الطلاب', warningRow && warningRow.issued_by === 'demo_affairs' && warningRow.absence_count === 4,
-    warningRow && { by: warningRow.issued_by, n: warningRow.absence_count });
-  r = await affairs('/affairs/warnings');
-  check('الصفحة بتقول اتصدر', r.text.includes('اتصدر'));
-  r = await affairs('/affairs/warnings/export.csv');
-  check('التصدير فيه حالة الإنذار', r.text.includes('تم إصداره'));
-
-  /* الحد قابل للتغيير: ٢ → منة (٢ غياب) تظهر، وأحمد (٠) لأ */
-  r = await affairs('/affairs/warnings/threshold', { form: { threshold: '2' } });
-  check('تغيير الحد إلى ٢', r.status === 302, r.status);
-  r = await affairs('/affairs/warnings');
-  check('الحد الجديد ظاهر', r.text.includes('value="2"'));
-  check('كريم (٣) وهدى (٤) لسه في القائمة', r.text.includes('كريم فتحي الشريف') && r.text.includes('هدى كمال منصور'));
-  check('منة (١ غياب) لسه بره القائمة عند الحد ٢', !manualPart().includes('منة الله عادل حسن'));
-  check('أحمد (٠ غياب) بره القائمة', !r.text.includes('أحمد سامي عبد الرحمن'));
-  check('الحد محفوظ في القاعدة', db.prepare("SELECT value FROM meta WHERE key = 'absence.threshold'").get().value === '2');
-
-  r = await affairs('/affairs/warnings/threshold', { form: { threshold: '1' } });
-  r = await affairs('/affairs/warnings');
-  check('عند الحد ١ منة (١ غياب) ظهرت', r.text.includes('منة الله عادل حسن'));
-  check('وأحمد (٠ غياب) لسه بره القائمة', !r.text.includes('أحمد سامي عبد الرحمن'));
-
-  r = await affairs('/affairs/warnings/threshold', { form: { threshold: '0' } });
-  check('حد غير صالح مرفوض', r.status === 302 && db.prepare("SELECT value FROM meta WHERE key = 'absence.threshold'").get().value === '1');
-  r = await affairs(r.location);
-  check('ورسالة خطأ واضحة', r.text.includes('حد الإنذار لازم يكون'), r.status);
-
-  await affairs('/affairs/warnings/threshold', { form: { threshold: '3' } });
-  r = await affairs('/affairs/warnings');
-  check('رجوع الحد لـ ٣', r.text.includes('value="3"') && r.text.includes('هدى كمال منصور'));
-  check('والإنذار اللي اتصدر لسه معلّم', r.text.includes('اتصدر'));
-
-  /* التراجع عن الإصدار */
-  r = await affairs('/affairs/warnings/' + C.id + '/30100002/unissue', { method: 'POST' });
-  check('التراجع عن تسجيل الإنذار', r.status === 302 &&
-    !db.prepare('SELECT id FROM absence_warnings WHERE lecture_id = ? AND student_id = ?').get(C.id, '30100002'));
+  const awCount = db.prepare('SELECT COUNT(*) n FROM auto_warnings WHERE lecture_id = ?').get(C.id).n;
+  await affairs('/affairs/warnings/' + C.id + '/issue-all', { method: 'POST' });
+  check('إعادة الإصدار ما بتكررش الخطابات',
+    db.prepare('SELECT COUNT(*) n FROM auto_warnings WHERE lecture_id = ?').get(C.id).n === awCount);
 
   /* الطالب والمحاضر ممنوعين من صفحة الإنذارات */
   r = await student('/affairs/warnings');

@@ -151,7 +151,7 @@ async function main() {
     await sleep(120);
   }
   let health = null;
-  try { health = await (await fetch(BASE + '/healthz')).json(); } catch (e) {}
+  try { health = await (await fetch(BASE + '/healthz/detail')).json(); } catch (e) {}
   check('السيرفر قام على قاعدة قديمة', health && health.ok === true, health);
   check('سجل الترقية ظهر في اللوج', /ترقية/.test(out), out.slice(-300));
 

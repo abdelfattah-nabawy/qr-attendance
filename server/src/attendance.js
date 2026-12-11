@@ -355,7 +355,7 @@ function courseReport(lectureId) {
       status: worst,
       statusLabel: statusMeta.label,
       statusBadge: statusMeta.badge,
-      atLimit: absentSessions >= limit,
+      atLimit: worst !== 'ok',
       absenceDates: missed,
       excusedDates
     };
@@ -498,6 +498,50 @@ function studentCourses(studentId) {
   });
 }
 
+/**
+ * تقرير الإنذارات بالنِسب — المحرك الوحيد.
+ * بيبني على courseReport (نِسب اللائحة على الخطة السنوية) وبيوصل كل صف بحالة الخطاب
+ * المسجّلة في auto_warnings، فمفيش عدّاد غياب موازي.
+ */
+function regulationReport({ lecture = null } = {}) {
+  const lectures = lecture ? [getLecture(lecture)].filter(Boolean) : lectureList();
+  const auto = new Map();
+  db.prepare('SELECT * FROM auto_warnings').all().forEach((w) => {
+    auto.set(w.lecture_id + ':' + w.student_id + ':' + w.level, w);
+  });
+  const groups = lectures.map((l) => {
+    if (!l.roster_count) return { lecture: l, students: [], skipped: true, closedSessions: l.closed_count || 0, thresholds: null };
+    const rep = courseReport(l.id);
+    const students = rep.students.filter((s) => s.status !== 'ok').map((s) => {
+      const level = (s.status === 'deprived' || s.status === 'withdrawn') ? 'deprive' : 'warn1';
+      const w = auto.get(l.id + ':' + s.id + ':' + level) || auto.get(l.id + ':' + s.id + ':warn1')
+        || auto.get(l.id + ':' + s.id + ':deprive') || null;
+      return {
+        student_id: s.id, name: s.name, group_name: s.group_name,
+        absencePct: s.absencePct, rawAbsencePct: s.rawAbsencePct,
+        absentHours: s.hours.absent, countedHours: s.hours.counted, plannedHours: s.hours.planned,
+        status: s.status, statusLabel: s.statusLabel, statusBadge: s.statusBadge,
+        dates: s.absenceDates, level, warning: w
+      };
+    }).sort((a, b) => b.absencePct - a.absencePct || a.name.localeCompare(b.name, 'ar'));
+    return { lecture: l, students, skipped: false, closedSessions: rep.sessions.closed, thresholds: rep.thresholds };
+  });
+  const total = groups.reduce((n, g) => n + g.students.length, 0);
+  const issued = groups.reduce((n, g) => n + g.students.filter((s) => s.warning).length, 0);
+  const thresholds = groups.find((g) => g.thresholds) ? groups.find((g) => g.thresholds).thresholds
+    : regulation.thresholdsFor(lecture ? getLecture(lecture) : null);
+  return { groups, total, issued, pending: total - issued, thresholds };
+}
+
+function regulationCsvRows(rep) {
+  const out = [['المادة', 'الرقم الجامعي', 'الاسم', 'المجموعة', 'نسبة الغياب', 'ساعات الغياب', 'الساعات المحسوبة', 'الحالة', 'الخطاب']];
+  rep.groups.forEach((g) => g.students.forEach((s) => out.push([
+    g.lecture.code, s.student_id, s.name, s.group_name || '', s.absencePct + '%',
+    s.absentHours, s.countedHours || s.plannedHours, s.statusLabel, s.warning ? 'اتصدر' : 'لم يُصدر'
+  ])));
+  return out;
+}
+
 module.exports = {
   studentCourses,
   regulation,
@@ -505,5 +549,5 @@ module.exports = {
   lectureList, getLecture, sessionRoster, sessionsOverview, overviewStats, sessionDetail,
   report, absenceRows, issueWarning, unissueWarning,
   courseReport, courseReportList, courseReportCsvRows,
-  warningsCsvRows, sessionCsvRows, sessionsCsvRows
+  warningsCsvRows, sessionCsvRows, sessionsCsvRows, regulationReport, regulationCsvRows
 };

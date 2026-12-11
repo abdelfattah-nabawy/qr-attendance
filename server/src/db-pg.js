@@ -44,6 +44,16 @@ try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS deprive_pct INTE
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_theory INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE excuses ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS kind TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS hours DOUBLE PRECISION').run(); } catch (e) { /* موجود */ }
+try {
+  db.prepare(`CREATE TABLE IF NOT EXISTS outbox (
+    id SERIAL PRIMARY KEY, student_id TEXT, lecture_id INTEGER, kind TEXT,
+    channel TEXT NOT NULL DEFAULT 'whatsapp', target TEXT, body TEXT,
+    created_at TEXT NOT NULL DEFAULT (to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
+    status TEXT NOT NULL DEFAULT 'pending', sent_at TEXT, error TEXT)`).run();
+  db.prepare('CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, id)').run();
+} catch (e) { console.error('[outbox]', e.message); }
 try { db.prepare('ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE attendance ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_practical INTEGER').run(); } catch (e) { /* موجود */ }

@@ -82,12 +82,25 @@ const nowIso = () => new Date().toISOString();
 const csvCell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
 const csvRows = (rows) => '\ufeff' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 
+/**
+ * أرقام الجلسة = كشف المادة، مش كل الكلية.
+ * الطالب اللي مش في الكشف ما بيتحسبش في المقام، وبنرجّع عدّاد «خارج الكشف» للمحاضر.
+ */
 function sessionTotals(sessionId) {
-  const total = db.prepare('SELECT COUNT(*) n FROM students WHERE active = 1').get().n;
-  const present = db.prepare('SELECT COUNT(*) n FROM attendance WHERE session_id = ?').get(sessionId).n;
-  const qr = db.prepare("SELECT COUNT(*) n FROM attendance WHERE session_id = ? AND method = 'qr'").get(sessionId).n;
-  const manual = present - qr;
-  return { total, present, qr, manual, pct: total ? Math.round((present / total) * 100) : 0 };
+  const session = getSessionRow(sessionId);
+  if (!session) return { total: 0, present: 0, qr: 0, manual: 0, pct: 0, roster: false, outside: 0 };
+  const roster = ATT.sessionRoster(session);
+  const ids = new Set(roster.students.map((s) => s.id));
+  const records = db.prepare('SELECT student_id, method FROM attendance WHERE session_id = ?').all(session.id);
+  const mine = records.filter((r) => ids.has(r.student_id));
+  const present = mine.length;
+  const qr = mine.filter((r) => r.method === 'qr').length;
+  const total = roster.students.length;
+  return {
+    total, present, qr, manual: present - qr,
+    pct: total ? Math.round((present / total) * 100) : 0,
+    roster: roster.enrolled, outside: records.length - present
+  };
 }
 
 function publicUrl(req, token) {
@@ -459,7 +472,7 @@ app.post('/student/login', (req, res) => {
 
 app.post('/student/logout', (req, res) => {
   clearStudentSession(res);
-  res.redirect('/student/login');
+  res.redirect('/');
 });
 
 /* ---------- حسابي ---------- */
@@ -793,7 +806,7 @@ app.get('/affairs/warnings', studentAdmin, (req, res) => {
   const lectureFilter = req.query.lecture ? Number(req.query.lecture) : null;
   res.send(VAff.affairsWarningsPage({
     user: req.user,
-    report: ATT.report({ lecture: lectureFilter }),
+    report: ATT.regulationReport({ lecture: lectureFilter }),
     autoWarnings: AUTO.list({ lectureId: lectureFilter, limit: 200 }),
     lectureFilter,
     notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null,
@@ -802,29 +815,30 @@ app.get('/affairs/warnings', studentAdmin, (req, res) => {
 });
 
 app.get('/affairs/warnings/export.csv', studentAdmin, (req, res) => {
-  const rep = ATT.report({ lecture: req.query.lecture ? Number(req.query.lecture) : null });
-  csvSend(res, 'absence-warnings.csv', ATT.warningsCsvRows(rep));
+  const rep = ATT.regulationReport({ lecture: req.query.lecture ? Number(req.query.lecture) : null });
+  csvSend(res, 'absence-warnings.csv', ATT.regulationCsvRows(rep));
 });
 
-app.post('/affairs/warnings/threshold', studentAdmin, (req, res) => {
-  const lecture = req.body.lecture ? Number(req.body.lecture) : null;
-  const result = ATT.setThreshold(req.body.threshold, req.user);
-  if (!result.ok) return res.redirect(warningsRedirect(lecture, { e: result.error }));
-  res.redirect(warningsRedirect(lecture, { notice: `حد الإنذار بقى ${result.value} غياب.` }));
+/* محرك واحد للإنذارات: النِسب من اللائحة (auto-warnings) — مفيش عدّاد غياب تاني */
+app.post('/affairs/warnings/:lectureId/issue-all', studentAdmin, (req, res) => {
+  const out = AUTO.run(req.params.lectureId, req.user);
+  if (!out || out.ok === false) {
+    return res.redirect(warningsRedirect(req.params.lectureId, { e: (out && out.error) || 'تعذّر إصدار الخطابات.' }));
+  }
+  const n = (out.created || []).length;
+  res.redirect(warningsRedirect(req.params.lectureId, {
+    notice: n ? `اتصدر ${n} خطاب إنذار/حرمان بالقواعد الجديدة.` : 'مفيش حد مستحق جديد — الخطابات بتتصدر تلقائيًا أول ما النسبة تعدّي الحد.'
+  }));
 });
 
 app.post('/affairs/warnings/:lectureId/:studentId/issue', studentAdmin, (req, res) => {
-  const result = ATT.issueWarning(req.params.lectureId, req.params.studentId, req.user);
-  /* نفس اللحظة اللي فيها شئون الطلاب بيصدروا الإنذار، الطالب بيوصله إشعار في حسابه */
-  if (result.ok) N.notifyIssued(req.params.lectureId, req.params.studentId, result.count, ATT.threshold(), req.user);
-  res.redirect(warningsRedirect(result.ok ? null : req.params.lectureId, result.ok
-    ? { notice: `تم تسجيل إصدار إنذار الغياب (${result.count} غياب).` }
-    : { e: result.error }));
-});
-
-app.post('/affairs/warnings/:lectureId/:studentId/unissue', studentAdmin, (req, res) => {
-  ATT.unissueWarning(req.params.lectureId, req.params.studentId, req.user);
-  res.redirect(warningsRedirect(null, { notice: 'تم التراجع عن تسجيل الإنذار.' }));
+  const out = AUTO.run(req.params.lectureId, req.user);
+  if (!out || out.ok === false) {
+    return res.redirect(warningsRedirect(req.params.lectureId, { e: (out && out.error) || 'تعذّر إصدار الخطاب.' }));
+  }
+  res.redirect(warningsRedirect(req.params.lectureId, {
+    notice: (out.created || []).length ? 'اتصدر الخطاب المستحق على المادة.' : 'الطالب مش فوق الحد، أو الخطاب اتصدر قبل كده.'
+  }));
 });
 
 app.get('/affairs/:id/edit', studentAdmin, (req, res) => {
@@ -1016,6 +1030,10 @@ function systemView(req, res, extra = {}) {
     weekly: config.weekly,
     thresholds: REG.collegeThresholds(),
     demo: DEMOSEED.counts(),
+    outbox: {
+      pending: db.prepare("SELECT COUNT(*) n FROM outbox WHERE status = 'pending'").get().n,
+      rows: db.prepare("SELECT o.*, s.name AS student_name FROM outbox o LEFT JOIN students s ON s.id = o.student_id WHERE o.status = 'pending' ORDER BY o.id DESC LIMIT 20").all()
+    },
     notice: extra.notice || (req.query.notice ? String(req.query.notice).slice(0, 200) : null),
     error: extra.error || (req.query.e ? String(req.query.e).slice(0, 200) : null)
   }));
@@ -1369,7 +1387,9 @@ app.post('/timetable', teaching, (req, res) => {
     dayOfWeek: req.body.day_of_week,
     startTime: req.body.start_time,
     endTime: req.body.end_time,
-    hall: req.body.hall
+    hall: req.body.hall,
+    kind: req.body.kind,
+    hours: req.body.hours
   }, req.user);
   if (!result.ok) return res.redirect('/timetable?e=' + encodeURIComponent(result.error));
   res.redirect('/timetable?notice=' + encodeURIComponent('اتضاف الميعاد — الجلسة هتفتح لوحدها في ميعادها.'));
@@ -1469,8 +1489,13 @@ app.get('/sessions', teaching, (req, res) => {
   if (q) { sql += ' AND (s.title LIKE ? OR s.hall LIKE ?)'; params.push('%' + q + '%', '%' + q + '%'); }
   sql += ' ORDER BY s.opened_at DESC LIMIT 200';
   const sessions = db.prepare(sql).all(...params);
-  const total = db.prepare('SELECT COUNT(*) n FROM students WHERE active = 1').get().n;
-  sessions.forEach((s) => { s.total = total; });
+  sessions.forEach((s) => {
+    const t = sessionTotals(s.id);
+    s.total = t.total;
+    s.present = t.present;
+    s.absent = Math.max(0, t.total - t.present);
+    s.roster = t.roster;
+  });
   res.send(V.sessionsPage({ user: req.user, sessions, lectures: myLectures(req.user), filters: { lecture, q } }));
 });
 
@@ -1628,14 +1653,15 @@ app.get('/session/:id/export.csv', teaching, loadOwnSession, (req, res) => {
 
 app.get('/sessions/export.csv', teaching, (req, res) => {
   const own = req.user.role === 'faculty';
-  const rows = [['الجلسة', 'المادة', 'القاعة', 'التاريخ', 'الحاضرون', 'الإجمالي']];
-  const total = db.prepare('SELECT COUNT(*) n FROM students WHERE active = 1').get().n;
+  const rows = [['الجلسة', 'المادة', 'القاعة', 'التاريخ', 'الحاضرون', 'الغائبون', 'الإجمالي']];
   db.prepare(`SELECT s.*, l.code AS lecture_code, l.name AS lecture_name,
       (SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id) AS present
     FROM sessions s LEFT JOIN lectures l ON l.id = s.lecture_id
     ${own ? 'WHERE s.created_by = ?' : ''} ORDER BY s.opened_at DESC`).all(...(own ? [req.user.id] : []))
     .forEach((s) => {
-      rows.push([s.title, s.lecture_code || '', s.hall || '', new Date(s.opened_at).toISOString(), s.present, total]);
+      const t = sessionTotals(s.id);
+      rows.push([s.title, s.lecture_code || '', s.hall || '', new Date(s.opened_at).toISOString(),
+        t.present, Math.max(0, t.total - t.present), t.total]);
     });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="sessions.csv"');
@@ -1660,11 +1686,11 @@ app.get('/api/session/:id/live', teaching, loadOwnSession, (req, res) => {
   const session = req.sessionRow;
   const records = db.prepare(`SELECT a.student_id, a.checked_at, a.method, a.flag, a.distance, a.device, s.name, s.group_name
     FROM attendance a JOIN students s ON s.id = a.student_id WHERE a.session_id = ? ORDER BY a.checked_at DESC`).all(session.id);
-  const total = db.prepare('SELECT COUNT(*) n FROM students WHERE active = 1').get().n;
+  const roster = ATT.sessionRoster(session);
   const presentIds = new Set(records.map((r) => r.student_id));
-  const absent = db.prepare('SELECT id, name, group_name FROM students WHERE active = 1 ORDER BY group_name, name').all()
-    .filter((s) => !presentIds.has(s.id));
-  res.json({ status: session.status, totals: sessionTotals(session.id), records, absent, total });
+  const absent = roster.students.filter((s) => !presentIds.has(s.id));
+  const total = roster.students.length;
+  res.json({ status: session.status, totals: sessionTotals(session.id), records, absent, total, roster: roster.enrolled });
 });
 
 app.post('/api/session/:id/settings', teaching, loadOwnSession, (req, res) => {
@@ -1753,10 +1779,8 @@ app.get('/faculty', requireRole('admin', 'faculty'), (req, res) => {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const todayRows = db.prepare('SELECT id FROM sessions WHERE created_by = ? AND opened_at >= ?')
     .all(req.user.id, today.toISOString());
-  const total = db.prepare('SELECT COUNT(*) n FROM students WHERE active = 1').get().n;
-  let todayPresent = 0;
-  todayRows.forEach((r) => { todayPresent += sessionTotals(r.id).present; });
-  const todayTotal = todayRows.length * total;
+  let todayPresent = 0, todayTotal = 0;
+  todayRows.forEach((r) => { const t = sessionTotals(r.id); todayPresent += t.present; todayTotal += t.total; });
 
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
   const weekSessions = db.prepare('SELECT COUNT(*) n FROM sessions WHERE created_by = ? AND opened_at >= ?')
@@ -1764,8 +1788,17 @@ app.get('/faculty', requireRole('admin', 'faculty'), (req, res) => {
   const flags = db.prepare(`SELECT COUNT(*) n FROM attendance a JOIN sessions s ON s.id = a.session_id
     WHERE s.created_by = ? AND a.flag IS NOT NULL AND s.opened_at >= ?`).get(req.user.id, weekAgo).n;
 
+  /* افتراضي نوع/ساعات الجلسة من سجل المادة نفسها (متوسط ساعات النوع) */
+  const planDefaults = {};
+  lectures.forEach((l) => {
+    const per = {};
+    db.prepare('SELECT kind, AVG(hours) AS h, COUNT(*) AS n FROM sessions WHERE lecture_id = ? GROUP BY kind').all(l.id)
+      .forEach((r) => { per[String(r.kind || 'نظري')] = Math.round((Number(r.h) || 1) * 2) / 2; });
+    planDefaults[l.id] = per;
+  });
+
   res.send(VStaff.facultyHomePage({
-    user: req.user, lectures, openSession, sessions: recent,
+    user: req.user, lectures, openSession, sessions: recent, planDefaults,
     stats: {
       lectures: lectures.length, todayPresent,
       todayPct: todayTotal ? Math.round((todayPresent / todayTotal) * 100) : 0,
@@ -1917,7 +1950,15 @@ app.post('/api/checkin', (req, res) => {
 
 app.get('/favicon.ico', (req, res) => res.status(204).end());
 
+/** فحص صحة بسيط على النت: مفيش أي تفاصيل عن القاعدة أو الأرقام */
 app.get('/healthz', (req, res) => {
+  res.json({ ok: true });
+});
+
+/** تفاصيل التشخيص: للمدير بعد الدخول، أو في التطوير/الاختبار بس */
+app.get('/healthz/detail', (req, res) => {
+  const devLike = !config.isProd;
+  if (!devLike && !(req.user && req.user.role === 'admin')) return res.status(404).json({ ok: false });
   res.json({
     ok: true,
     db: DB_PATH,

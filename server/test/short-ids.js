@@ -74,7 +74,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
   console.log('النتيجة: ' + ok + '/' + short.length);
 
-  const health = await (await fetch(BASE + '/healthz')).json();
+  const health = await (await fetch(BASE + '/healthz/detail')).json();
   console.log('health', JSON.stringify(health.students));
   server.kill();
   process.exit(ok === short.length ? 0 : 1);

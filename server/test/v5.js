@@ -138,7 +138,7 @@ async function main() {
     try { const r = await fetch(BASE + '/healthz'); if (r.ok) break; } catch (e) {}
     await sleep(120);
   }
-  const health = await (await fetch(BASE + '/healthz')).json();
+  const health = await (await fetch(BASE + '/healthz/detail')).json();
   check('السيرفر يعمل', health.ok === true, health);
   check('القاعدة معروفة', typeof health.db === 'string' && health.db.length > 0, health.db);
   check('إيميل الإشعارات مقفول افتراضيًا', health.notifyEmail === false, health.notifyEmail);
@@ -207,7 +207,7 @@ async function main() {
   check('وفيه نسبة الحضور 33% لسلمى', r.text.includes('33%'));
   check('وفيه 0% ليوسف', r.text.includes('0%'));
   check('وفيه قسم اللي وصلوا حد الغياب', r.text.includes('وصلوا حد الغياب'));
-  check('يوسف مذكور كإنذار', r.text.includes('وصل حد الغياب'));
+  check('يوسف مذكور بحالة من اللائحة', /(محروم|إنذار أول|إنذار)/.test(r.text));
   check('فيه زر طباعة', r.text.includes('window.print()'));
   check('فيه لينك PDF', r.text.includes('/affairs/reports/' + lecture.id + '/sheet.pdf'));
   check('فيه سطور توقيع', r.text.includes('توقيع عضو هيئة التدريس') && r.text.includes('توقيع شئون الطلاب'));

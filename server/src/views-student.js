@@ -142,11 +142,14 @@ function studentShell({ title, student, body, unread = 0 }) {
 <body class="checkin-body">
 <div class="stu-wrap">
   <div class="stu-top"><div class="brand"><span class="brand-mark" style="width:34px;height:34px;border-radius:10px">${icon('qr')}</span>
-    <span style="font-size:15px">حضور<small>كلية التمريض</small></span></div></div>
+    <span style="font-size:15px">حضور<small>كلية التمريض</small></span></div>
+    <form method="post" action="/student/logout" class="logout-form" style="margin-inline-start:auto">
+      <button class="btn btn-o btn-sm logoutbtn" type="submit" aria-label="خروج / تغيير الحساب" title="خروج / تغيير الحساب">${icon('out')}<span class="lo-tx">خروج</span><span class="lo-sub">/ تغيير الحساب</span></button></form>
+  </div>
   <div class="stu-main"><div style="width:min(560px,100%)">${body}</div></div>
   <div class="stu-foot">
     <a href="/me">حسابي</a> · <a href="/me/notifications">الإشعارات${unread > 0 ? ` <span class="navdot">${unread}</span>` : ''}</a> · <a href="/code">إدخال كود حضور</a>
-    <form method="post" action="/student/logout" style="display:inline"><button class="btn btn-g btn-sm" type="submit">خروج</button></form>
+    <a href="/">الصفحة الرئيسية</a>
   </div>
 </div>
 </body></html>`;

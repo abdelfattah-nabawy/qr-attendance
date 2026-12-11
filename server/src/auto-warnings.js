@@ -54,6 +54,14 @@ function run(lectureId, actor) {
           s.id, id, L.level, L.title,
           `${rep.lecture.code} — ${rep.lecture.name}: نسبة الغياب ${s.absencePct}%`,
           '/me/notifications', Math.round(s.hours.absent), limit, at);
+        /* طابور إرسال خارجي: بيتفضّى بعدين بواتساب أو SMS — مفيش إيميل ومفيش بنية تحتية مدفوعة */
+        try {
+          db.prepare(`INSERT INTO outbox (student_id, lecture_id, kind, channel, target, body, created_at, status)
+            VALUES (?,?,?,?,?,?,?, 'pending')`).run(
+            s.id, id, L.level, 'whatsapp', null,
+            `${rep.lecture.code} — ${L.title}: نسبة الغياب ${s.absencePct}% (${s.absencePct >= (Number(rep.thresholds.deprive) || 25) ? 'حرمان' : 'إنذار'})`,
+            at);
+        } catch (e) { console.error('[outbox]', e.message); }
         audit.log(db, actor, 'auto.warning', `${rep.lecture.code}:${s.id}:${L.level} (${s.absencePct}%)`);
       });
       tx();

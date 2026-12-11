@@ -6,7 +6,7 @@ const config = require('./config');
 /* =======================================================================
    لوحة عضو هيئة التدريس: مواده وجلساته هو بس
    ======================================================================= */
-function facultyHomePage({ user, lectures, sessions, openSession, stats, notice }) {
+function facultyHomePage({ user, lectures, sessions, openSession, stats, notice, planDefaults = {} }) {
   const openCard = openSession ? `
   <div class="hero">
     <div class="hero-in">
@@ -38,10 +38,35 @@ function facultyHomePage({ user, lectures, sessions, openSession, stats, notice 
           <select name="lecture_id" required>${lectures.map((l) => `<option value="${l.id}">${esc(l.code)} — ${esc(l.name)}</option>`).join('')}</select></div>
         <div class="field"><label>عنوان المحاضرة</label><input name="title" placeholder="مثال: فسيولوجيا القلب — المحاضرة ٧" required></div>
         <div class="field"><label>القاعة</label><input name="hall" value="مدرج أ — الدور الثاني"></div>
+        <div class="field"><label>نوع المحاضرة</label>
+          <select name="kind" id="sess-kind">
+            <option value="نظري">نظري</option>
+            <option value="عملي">عملي</option>
+            <option value="إكلينيكي">إكلينيكي</option>
+          </select></div>
+        <div class="field"><label>عدد الساعات</label>
+          <input name="hours" id="sess-hours" type="number" min="0.5" max="12" step="0.5" value="1"></div>
         <div class="field"><label>نطاق GPS (متر)</label><input name="radius" type="number" min="20" step="10" value="150"></div>
         <div class="field" style="grid-column:1/-1"><button class="btn btn-p btn-lg" type="submit">${icon('play')}بدء الجلسة الآن</button>
           <span class="tiny muted" style="margin-inline-start:10px">بتُغلق جلستك المفتوحة السابقة تلقائيًا.</span></div>
       </form>
+      <script>
+        (function () {
+          var plan = ${JSON.stringify(planDefaults || {})};
+          var lec = document.querySelector('select[name="lecture_id"]');
+          var kind = document.getElementById('sess-kind');
+          var hrs = document.getElementById('sess-hours');
+          if (!lec || !kind || !hrs) return;
+          function sync() {
+            var per = plan[lec.value] || {};
+            var h = per[kind.value];
+            if (h) hrs.value = h;
+          }
+          lec.addEventListener('change', sync);
+          kind.addEventListener('change', sync);
+          sync();
+        })();
+      </script>
     </div>
   </div>` : `
   <div class="card"><div class="card-b empty">${icon('book')}

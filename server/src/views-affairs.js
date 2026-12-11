@@ -327,7 +327,7 @@ function affairsRosterPage({ user, lecture, roster, summary, notice }) {
 /* =======================================================================
    إنذارات الغياب
    ======================================================================= */
-function affairsWarningsPage({ user, report, lectureFilter, notice, error, autoWarnings = [] }) {
+function affairsWarningsPage({ user, report, lectureFilter, notice, error }) {
   const groups = report.groups.filter((g) => !lectureFilter || String(g.lecture.id) === String(lectureFilter));
 
   const block = (g) => {
@@ -343,94 +343,57 @@ function affairsWarningsPage({ user, report, lectureFilter, notice, error, autoW
       <tr>
         <td><div class="cell-main">${esc(s.name)}</div><div class="cell-sub num">${esc(s.student_id)}</div></td>
         <td class="nowrap">${esc(s.group_name || '—')}</td>
-        <td class="nowrap"><b class="num">${s.absences}</b> <span class="muted">غياب</span></td>
+        <td class="nowrap"><b class="num">${s.absencePct}%</b></td>
+        <td class="nowrap num tiny">${s.absentHours} / ${s.countedHours || s.plannedHours} ساعة</td>
         <td class="tiny">${s.dates.slice(0, 6).map((d) => fmtDayShort(d)).join(' · ')}${s.dates.length > 6 ? ' …' : ''}</td>
-        <td class="nowrap">${s.issued_at
-          ? `<span class="badge b-ok">اتصدر ${esc(fmtDayShort(s.issued_at))}</span>`
+        <td class="nowrap"><span class="badge ${s.statusBadge || 'b-warn'}">${esc(s.statusLabel || '')}</span></td>
+        <td class="nowrap">${s.warning
+          ? (s.warning.letter_id
+            ? `<a class="btn btn-o btn-sm" href="/affairs/letters/${s.warning.letter_id}.pdf" target="_blank">${icon('eye')}الخطاب</a>`
+            : '<span class="badge b-ok">اتصدر</span>')
           : '<span class="badge b-warn">لم يُصدر</span>'}</td>
-        <td class="nowrap">
-          ${s.issued_at
-            ? `<form method="post" action="/affairs/warnings/${g.lecture.id}/${encodeURIComponent(s.student_id)}/unissue" style="display:inline">
-                <button class="btn btn-o btn-sm">تراجع</button></form>`
-            : `<form method="post" action="/affairs/warnings/${g.lecture.id}/${encodeURIComponent(s.student_id)}/issue" style="display:inline">
-                <button class="btn btn-p btn-sm">${icon('check')}تسجيل إصدار الإنذار</button></form>`}
-        </td>
       </tr>`).join('');
 
     return `
     <div class="card" style="margin-bottom:16px">
       <div class="card-h">
         <h3>${esc(g.lecture.code)} — ${esc(g.lecture.name)}</h3>
-        <div class="row" style="gap:8px">
-          <span class="pill">${g.students.length} طالب وصلوا الحد</span>
+        <div class="row" style="gap:8px;align-items:center">
+          <span class="pill">${g.students.length} طالب فوق الحد</span>
           <span class="pill">${g.closedSessions} جلسة منتهية</span>
+          ${g.thresholds ? `<span class="pill">إنذار ${g.thresholds.warn1}% · حرمان ${g.thresholds.deprive}%</span>` : ''}
+          <form method="post" action="/affairs/warnings/${g.lecture.id}/issue-all" style="display:inline">
+            <button class="btn btn-p btn-sm">${icon('check')}إصدار الخطابات المستحقة</button></form>
         </div>
       </div>
       <div class="card-b" style="padding:0">
         ${g.students.length ? `<table class="table compact">
-          <thead><tr><th>الطالب</th><th>المجموعة</th><th>الغياب</th><th>تواريخ الغياب</th><th>الإنذار</th><th></th></tr></thead>
+          <thead><tr><th>الطالب</th><th>المجموعة</th><th>نسبة الغياب</th><th>الساعات</th><th>تواريخ الغياب</th><th>الحالة</th><th>الخطاب</th></tr></thead>
           <tbody>${rows}</tbody></table>`
-        : emptyBox('check', `محدش وصل ${report.threshold} غياب في المادة دي لسه.`)}
+        : emptyBox('check', 'محدش عدّى حد الإنذار في المادة دي لسه.')}
       </div>
     </div>`;
   };
-
-  const lectures = report.groups.map((g) => g.lecture);
-
-  /* الإنذارات الآلية بالنِسب (١٠٪ / ٢٥٪) — بتتعمل لوحدها أول ما النسبة تعدّي الحد */
-  const autoRows = (autoWarnings || []).map((w) => `
-    <tr>
-      <td><div class="cell-main">${esc(w.student_name || '—')}</div><div class="cell-sub num">${esc(w.student_id)}</div></td>
-      <td class="tiny">${esc(w.lecture_code || '')} — ${esc(w.lecture_name || '')}</td>
-      <td class="nowrap"><span class="badge ${w.level === 'deprive' ? 'b-bad' : 'b-warn'}">${w.level === 'deprive' ? 'حرمان' : 'إنذار'}</span></td>
-      <td class="nowrap num"><b>${w.pct}%</b></td>
-      <td class="nowrap tiny">${esc(String(w.created_at || '').slice(0, 10))}</td>
-      <td class="nowrap">${w.letter_id ? `<a class="btn btn-o btn-sm" href="/affairs/letters/${w.letter_id}.pdf" target="_blank">${icon('eye')}الخطاب</a>` : '—'}</td>
-    </tr>`).join('');
-
-  const autoBlock = `
-    <div class="card" style="margin-bottom:18px">
-      <div class="card-h"><h3>${icon('alert')}إنذارات تلقائية بالنِسب</h3>
-        <span class="pill">${(autoWarnings || []).length} سجل</span></div>
-      <div class="card-b" style="overflow-x:auto">
-        ${autoRows ? `<table class="table compact">
-          <thead><tr><th>الطالب</th><th>المادة</th><th>النوع</th><th>النسبة</th><th>التاريخ</th><th>الخطاب</th></tr></thead>
-          <tbody>${autoRows}</tbody></table>`
-    : '<p class="muted small">مفيش إنذارات تلقائية لسه — بتتعمل لوحدها أول ما النسبة تعدّي ١٠٪ أو ٢٥٪.</p>'}
-      </div>
-    </div>`;
 
   return layout({
     title: 'إنذارات الغياب', user, active: 'warnings', wide: true,
     body: `
     <div class="page-head">
       <div><h1>إنذارات الغياب</h1>
-        <p class="muted small">الطلاب اللي وصلوا <b>${report.threshold}</b> غياب أو أكتر في مادة.
-          ${report.total} إنذار مستحق · ${report.issued} اتصدر · ${report.pending} لسه</p></div>
-      <a class="btn btn-o btn-sm" href="/affairs/warnings/export.csv${lectureFilter ? '?lecture=' + encodeURIComponent(lectureFilter) : ''}">${icon('down')}تصدير الإنذارات</a>
+        <p class="muted small">الطلاب اللي نسبة غيابهم عدّت حد الإنذار الأول
+          ${report.thresholds ? `(<b>${report.thresholds.warn1}%</b> إنذار · <b>${report.thresholds.deprive}%</b> حرمان)` : ''}
+          — ${report.total} طالب · ${report.issued} اتصدر لهم خطاب · ${report.pending} لسه</p></div>
+      <div class="row" style="gap:8px">
+        <a class="btn btn-o btn-sm" href="/affairs/deprived">${icon('alert')}المحرومون</a>
+        <a class="btn btn-o btn-sm" href="/affairs/warnings/export.csv${lectureFilter ? '?lecture=' + encodeURIComponent(lectureFilter) : ''}">${icon('down')}تصدير</a>
+      </div>
     </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
     ${error ? `<div class="alert alert-err">${icon('alert')}<span>${esc(error)}</span></div>` : ''}
-    ${autoBlock}
-    <div class="card" style="margin-bottom:18px">
-      <div class="card-h"><h3>${icon('alert')}حد الإنذار</h3><span class="pill">الافتراضي ٣</span></div>
-      <div class="card-b">
-        <form method="post" action="/affairs/warnings/threshold" class="row wrap" style="gap:8px;align-items:flex-end">
-          <div class="field" style="max-width:160px"><label>عدد الغياب</label>
-            <input name="threshold" type="number" min="1" max="30" value="${report.threshold}" required></div>
-          <div class="field" style="max-width:240px"><label>المادة</label>
-            <select name="lecture">
-              <option value="">كل المواد</option>
-              ${lectures.map((l) => `<option value="${l.id}"${String(lectureFilter) === String(l.id) ? ' selected' : ''}>${esc(l.code)}</option>`).join('')}
-            </select></div>
-          <button class="btn btn-p" type="submit">${icon('check')}حفظ الحد</button>
-        </form>
-        <p class="tiny muted" style="margin-top:8px">القائمة بتتحسب لحظيًا: أي غياب جديد بيظهر على طول، وأي حضور اتسجل بيرجّع الطالب تحت الحد.
-          الغياب بيتحسب من الجلسات <b>المنتهية</b> بس — الجلسة المفتوحة بتتحسب بعد ما المحاضر يقفلها.</p>
-      </div>
-    </div>
+    <p class="tiny muted" style="margin-bottom:14px">الحساب بالنسبة على خطة المادة السنوية، ونفس المحرك اللي بيعمل الخطاب والإشعار تلقائيًا.
+      العتبات بتتغيّر من <a href="/admin/system">صفحة النظام</a>.</p>
     ${groups.length ? groups.map(block).join('') : `<div class="card"><div class="card-b">${emptyBox('book', 'مفيش مواد لسه.')}</div></div>`}
-    <p class="tiny muted" style="margin-top:14px">«تسجيل إصدار الإنذار» بيحفظ إن الإنذار اتبلّغ للطالب في التاريخ ده — القائمة نفسها مش بتتشال، عشان تفضل شايف مين اتخطى الحد.</p>`
+    <p class="tiny muted" style="margin-top:14px">«إصدار الخطابات المستحقة» بيعمل خطاب مرقّم لكل طالب فوق الحد ويسجّله في سجل الخطابات، ومش بيكرّر خطاب اتصدر قبل كده.</p>`
   });
 }
 
