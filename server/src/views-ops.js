@@ -129,7 +129,7 @@ function statsPage({ user, data, notice = null }) {
 /* =======================================================================
    النظام: النسخ الاحتياطي + حالة الإيميل
    ======================================================================= */
-function systemPage({ user, backup, backups, email, weekly, notice = null, error = null }) {
+function systemPage({ user, backup, backups, email, weekly, thresholds = null, notice = null, error = null }) {
   const rows = backups.map((b) => `
     <tr class="${b.exists ? '' : 'row-off'}">
       <td class="nowrap"><div class="cell-main">${esc(fmtDate(b.created_at))}</div>
@@ -164,6 +164,19 @@ function systemPage({ user, backup, backups, email, weekly, notice = null, error
         <p class="muted small">نسخة كاملة من البيانات كل يوم، وآخر ${backup.keep} نسخة محفوظة — بتنزل من هنا بضغطة، والاسترجاع بضغطة.</p></div>
     </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-h"><h3>عتبات اللائحة (الكلية)</h3>
+        <span class="tiny muted">${thresholds ? `الحالي: ${thresholds.warn1}% · ${thresholds.warn2}% · ${thresholds.deprive}%` : ''}</span></div>
+      <div class="card-b">
+        <form method="post" action="/admin/settings/thresholds" class="form-grid">
+          <div class="field"><label>إنذار أول %</label><input name="warn1" type="number" min="1" max="100" value="${thresholds ? thresholds.warn1 : 10}"></div>
+          <div class="field"><label>إنذار تاني %</label><input name="warn2" type="number" min="1" max="100" value="${thresholds ? thresholds.warn2 : 15}"></div>
+          <div class="field"><label>حرمان %</label><input name="deprive" type="number" min="1" max="100" value="${thresholds ? thresholds.deprive : 25}"></div>
+          <div class="field"><label>&nbsp;</label><button class="btn btn-p" type="submit">${icon('check')}حفظ العتبات</button></div>
+        </form>
+        <p class="tiny muted" style="margin-top:8px">النسبة محسوبة بالساعات وبحسب نوع المحاضرة. عتبات المادة (لو اتحددت) بتغلب عتبات الكلية.</p>
+      </div>
+    </div>
     ${error ? `<div class="alert alert-err">${icon('alert')}<span>${esc(error)}</span></div>` : ''}
 
     ${statCards([

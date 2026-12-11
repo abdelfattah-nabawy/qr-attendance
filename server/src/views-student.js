@@ -182,9 +182,11 @@ function mePage({ student, stats, records, courses = [], notice = null, error = 
                 <tr>
                   <td><div class="cell-main">${esc(c.lecture.code)}</div><div class="cell-sub">${esc(c.lecture.name)}</div></td>
                   <td class="nowrap num">${c.present} / ${c.total}</td>
-                  <td class="nowrap num">${c.absent}${c.excused ? ` <span class="tiny muted">(+${c.excused} معذور)</span>` : ''}</td>
+                  <td class="nowrap num">${c.hours.absent} ساعة${c.excused ? ` <span class="tiny muted">(+${c.hours.excused} معذور)</span>` : ''}</td>
                   <td class="nowrap num">${c.absencePct}%</td>
-                  <td class="nowrap"><span class="badge ${c.statusBadge}">${esc(c.statusLabel)}</span></td>
+                  <td class="nowrap"><span class="badge ${c.statusBadge}">${esc(c.statusLabel)}</span>
+                    ${(c.kinds || []).length ? `<div class="cell-sub">${c.kinds.map((k) => `${esc(k.kind)} ${k.absencePct}%`).join(' · ')}</div>` : ''}
+                    ${(c.dates || []).length ? `<div class="cell-sub tiny muted">غياب: ${c.dates.slice(0, 3).map((d) => fmtDayShort(d)).join(' · ')}${c.dates.length > 3 ? ' …' : ''}</div>` : ''}</td>
                 </tr>`).join('')}</tbody>
             </table>
           </div>

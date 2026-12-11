@@ -463,6 +463,11 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('lectures', 'level', 'TEXT');
   addColumn('lectures', 'department', 'TEXT');
   addColumn('students', 'level', 'INTEGER');
+  addColumn('sessions', 'hours', 'REAL NOT NULL DEFAULT 1');
+  addColumn('sessions', 'kind', "TEXT NOT NULL DEFAULT 'نظري'");
+  addColumn('lectures', 'warn1_pct', 'INTEGER');
+  addColumn('lectures', 'warn2_pct', 'INTEGER');
+  addColumn('lectures', 'deprive_pct', 'INTEGER');
 
   /* حد إنذار الغياب: ٣ افتراضيًا، وبيتغيّر من لوحة شئون الطلاب */
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('absence.threshold', '3')").run();

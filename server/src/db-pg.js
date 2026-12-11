@@ -36,6 +36,11 @@ try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS level TEXT').run
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS department TEXT').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS level INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('CREATE INDEX IF NOT EXISTS idx_students_level ON students(level)').run(); } catch (e) { /* موجود */ }
+try { db.prepare("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS hours DOUBLE PRECISION NOT NULL DEFAULT 1").run(); } catch (e) { /* موجود */ }
+try { db.prepare("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'نظري'").run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn1_pct INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn2_pct INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS deprive_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try {
   db.prepare(`INSERT INTO lecture_teachers (lecture_id, user_id, is_primary, created_at, created_by)
     SELECT l.id, l.owner_user_id, 1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), 'system'

@@ -89,6 +89,16 @@ function courseEditPage({ user, lecture, teachers, faculty, notice = null, error
             <button class="btn btn-p" type="submit">${icon('check')}حفظ البيانات</button>
           </form>
           <p class="tiny muted" style="margin:10px 0 0">تغيير الكود أو الاسم مش بيأثر على الجلسات ولا على الحضور — كلهم مرتبطين برقم المادة.</p>
+
+          <form method="post" action="/courses/${lecture.id}/thresholds" class="form-grid" style="margin-top:16px">
+            <div class="field"><label>إنذار أول % (فاضية = عتبة الكلية)</label>
+              <input name="warn1" type="number" min="1" max="100" value="${lecture.warn1_pct == null ? '' : lecture.warn1_pct}"></div>
+            <div class="field"><label>إنذار تاني %</label>
+              <input name="warn2" type="number" min="1" max="100" value="${lecture.warn2_pct == null ? '' : lecture.warn2_pct}"></div>
+            <div class="field"><label>حرمان %</label>
+              <input name="deprive" type="number" min="1" max="100" value="${lecture.deprive_pct == null ? '' : lecture.deprive_pct}"></div>
+            <div class="field"><label>&nbsp;</label><button class="btn btn-o" type="submit">${icon('check')}حفظ عتبات المادة</button></div>
+          </form>
         </div>
       </section>
 

@@ -43,6 +43,7 @@ const VO = require('./src/views-ops');
 const B = require('./src/backup');
 const STATS = require('./src/stats');
 const TI = require('./src/timetable-import');
+const REG = require('./src/regulation');
 const C = require('./src/courses');
 const VC = require('./src/views-courses');
 
@@ -977,12 +978,21 @@ function systemView(req, res, extra = {}) {
     backups: B.list(),
     email: N.emailStats(),
     weekly: config.weekly,
+    thresholds: REG.collegeThresholds(),
     notice: extra.notice || (req.query.notice ? String(req.query.notice).slice(0, 200) : null),
     error: extra.error || (req.query.e ? String(req.query.e).slice(0, 200) : null)
   }));
 }
 
 app.get('/admin/system', adminOnly, (req, res) => systemView(req, res));
+
+app.post('/admin/settings/thresholds', adminOnly, (req, res) => {
+  const out = REG.setThresholds({ warn1: req.body.warn1, warn2: req.body.warn2, deprive: req.body.deprive }, req.user);
+  res.redirect('/admin/system?' + (out.ok
+    ? 'notice=' + encodeURIComponent('تم حفظ العتبات: ' + out.warn1 + '% / ' + out.warn2 + '% / ' + out.deprive + '%')
+    : 'e=' + encodeURIComponent(out.error)));
+});
+
 
 app.post('/admin/system/backups/now', adminOnly, (req, res) => {
   try {
@@ -1140,6 +1150,13 @@ app.post('/courses/:id', courseAdmin, (req, res) => {
   if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
   res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
     result.changed ? 'تم حفظ بيانات المادة: ' + result.changes.join(' · ') : 'مفيش تغيير في البيانات.'));
+});
+
+app.post('/courses/:id/thresholds', courseAdmin, (req, res) => {
+  const out = REG.setCourseThresholds(req.params.id, { warn1: req.body.warn1, warn2: req.body.warn2, deprive: req.body.deprive }, req.user);
+  res.redirect('/courses/' + Number(req.params.id) + '?' + (out.ok
+    ? 'notice=' + encodeURIComponent('تم حفظ عتبات المادة.')
+    : 'e=' + encodeURIComponent(out.error)));
 });
 
 app.post('/courses/:id/teachers', courseAdmin, (req, res) => {
@@ -1430,12 +1447,14 @@ app.post('/sessions', teaching, (req, res) => {
     ? db.prepare("UPDATE sessions SET status = 'closed', closed_at = ? WHERE status = 'open'")
     : db.prepare("UPDATE sessions SET status = 'closed', closed_at = ? WHERE status = 'open' AND created_by = ?");
   const insert = db.prepare(`INSERT INTO sessions
-    (id, lecture_id, title, hall, lecturer_name, status, token_secret, settings, geo_lat, geo_lng, geo_label, opened_at, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    (id, lecture_id, title, hall, lecturer_name, status, token_secret, settings, geo_lat, geo_lng, geo_label, opened_at, created_by, hours, kind)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const tx = db.transaction(() => {
     if (req.user.role === 'admin') closeOpen.run(nowIso()); else closeOpen.run(nowIso(), req.user.id);
+    const hours = Math.min(12, Math.max(0.5, Number(req.body.hours) || 1));
+    const kind = REG.KINDS.includes(String(req.body.kind)) ? String(req.body.kind) : 'نظري';
     insert.run(id, lecture.id, String(req.body.title || 'محاضرة').trim(), String(req.body.hall || '').trim() || null,
-      req.user.name, 'open', T.newSecret(), settings, config.hallLat, config.hallLng, 'القاعة', nowIso(), req.user.id);
+      req.user.name, 'open', T.newSecret(), settings, config.hallLat, config.hallLng, 'القاعة', nowIso(), req.user.id, hours, kind);
     A.log(db, req.user, 'session.open', id + ' ' + lecture.code);
   });
   tx();
@@ -1781,7 +1800,6 @@ app.get('/healthz', (req, res) => {
    v7: الأعذار · سجل التغييرات · الحرمان · كشوف Excel · استيراد الموظفين
    ======================================================================= */
 const EX = require('./src/excuses');
-const REG = require('./src/regulation');
 const XP = require('./src/exports');
 const SI = require('./src/staff-import');
 const V7 = require('./src/views-v7');

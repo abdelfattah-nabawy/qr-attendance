@@ -231,7 +231,7 @@ function courseReport(lectureId) {
   if (!lecture) return null;
   const limit = threshold();
 
-  const closed = db.prepare(`SELECT id, title, opened_at FROM sessions
+  const closed = db.prepare(`SELECT id, title, opened_at, hours, kind FROM sessions
     WHERE lecture_id = ? AND status = 'closed' ORDER BY opened_at`).all(lecture.id);
   const openCount = db.prepare("SELECT COUNT(*) n FROM sessions WHERE lecture_id = ? AND status = 'open'")
     .get(lecture.id).n;
@@ -253,7 +253,10 @@ function courseReport(lectureId) {
   });
 
   const total = closed.length;
-  /* الأعذار المقبولة: الجلسة بتتشال من حساب الطالب (مش غياب ولا حضور) */
+  const hoursOf = (row) => (Number(row.hours) > 0 ? Number(row.hours) : 1);
+  const kindOf = (row) => String(row.kind || 'نظري');
+  const limits = regulation.thresholdsFor(lecture);
+
   const excusedBy = new Map();
   excuses.approvedSessions(null, lecture.id).forEach((r) => {
     if (!excusedBy.has(r.student_id)) excusedBy.set(r.student_id, new Set());
@@ -261,37 +264,74 @@ function courseReport(lectureId) {
   });
 
   const students = enrolled.map((s) => {
-    const present = Math.min(total, presentBy.get(s.id) || 0);
     const mine = presentIn.get(s.id) || new Set();
-    const excused = closed.filter((c) => (excusedBy.get(s.id) || new Set()).has(c.id));
-    const excusedIds = new Set(excused.map((c) => c.id));
-    const counted = Math.max(0, total - excusedIds.size);
-    const absent = Math.max(0, counted - present);
-    const missed = closed.filter((c) => !mine.has(c.id) && !excusedIds.has(c.id)).map((c) => c.opened_at);
-    const st = regulation.statusFor({ present, absent, counted });
+    const excusedSet = excusedBy.get(s.id) || new Set();
+    const kinds = {};
+    let totalHours = 0;
+    let presentHours = 0;
+    let excusedHours = 0;
+    let rawAbsentHours = 0;
+    const missed = [];
+    const excusedDates = [];
+    closed.forEach((c) => {
+      const h = hoursOf(c);
+      const k = kindOf(c);
+      if (!kinds[k]) kinds[k] = { kind: k, totalHours: 0, presentHours: 0, excusedHours: 0 };
+      kinds[k].totalHours += h;
+      totalHours += h;
+      if (mine.has(c.id)) { kinds[k].presentHours += h; presentHours += h; return; }
+      rawAbsentHours += h;
+      if (excusedSet.has(c.id)) { kinds[k].excusedHours += h; excusedHours += h; excusedDates.push(c.opened_at); return; }
+      missed.push(c.opened_at);
+    });
+
+    const perKind = Object.values(kinds).map((k) => {
+      const counted = Math.max(0, k.totalHours - k.excusedHours);
+      const absent = Math.max(0, counted - k.presentHours);
+      const st = regulation.statusFromHours({
+        totalHours: counted, absentHours: absent,
+        rawAbsentHours: Math.max(0, k.totalHours - k.presentHours),
+        rawTotalHours: k.totalHours, thresholds: limits
+      });
+      return { kind: k.kind, hours: k.totalHours, countedHours: counted, absentHours: absent, absencePct: st.absencePct, status: st.status, label: st.label };
+    });
+
+    const countedHours = Math.max(0, totalHours - excusedHours);
+    const absentHours = Math.max(0, countedHours - presentHours);
+    const overall = regulation.statusFromHours({
+      totalHours: countedHours, absentHours, rawAbsentHours, rawTotalHours: totalHours, thresholds: limits
+    });
+    const worst = regulation.worstStatus([overall.status].concat(perKind.map((k) => k.status)));
+    const statusMeta = regulation.STATUS[worst] || regulation.STATUS.ok;
+    const absentSessions = Math.max(0, total - mine.size - excusedSet.size);
+
     return {
       id: s.id,
       name: s.name,
       group_name: s.group_name || '',
-      present,
-      absent,
+      present: mine.size,
+      absent: absentSessions,
       total,
-      counted,
-      excused: excusedIds.size,
-      pct: total ? Math.round((present / total) * 100) : 0,
-      absencePct: st.absencePct,
-      status: st.status,
-      statusLabel: st.label,
-      statusBadge: st.badge,
-      atLimit: absent >= limit,
+      counted: Math.max(0, total - excusedSet.size),
+      excused: excusedSet.size,
+      hours: { total: totalHours, counted: countedHours, present: presentHours, absent: absentHours, excused: excusedHours },
+      kinds: perKind,
+      pct: total ? Math.round((mine.size / total) * 100) : 0,
+      absencePct: overall.absencePct,
+      rawAbsencePct: overall.rawAbsencePct,
+      status: worst,
+      statusLabel: statusMeta.label,
+      statusBadge: statusMeta.badge,
+      atLimit: absentSessions >= limit,
       absenceDates: missed,
-      excusedDates: excused.map((c) => c.opened_at)
+      excusedDates
     };
   });
 
   const atLimit = students.filter((s) => s.atLimit).sort((a, b) => b.absent - a.absent || a.name.localeCompare(b.name, 'ar'));
   const deprived = students.filter((s) => s.status === 'deprived');
-  const warned = students.filter((s) => s.status === 'warning');
+  const withdrawn = students.filter((s) => s.status === 'withdrawn');
+  const warned = students.filter((s) => s.status === 'warn1' || s.status === 'warn2');
   const avgPct = students.length
     ? Math.round(students.reduce((n, s) => n + s.pct, 0) / students.length)
     : 0;
@@ -304,11 +344,12 @@ function courseReport(lectureId) {
     students,
     atLimit,
     deprived,
+    withdrawn,
     warned,
-    thresholds: regulation.thresholds(),
+    thresholds: limits,
     summary: {
       avgPct, maxAbsent, atLimitCount: atLimit.length,
-      deprivedCount: deprived.length, warnedCount: warned.length
+      deprivedCount: deprived.length, warnedCount: warned.length, withdrawnCount: withdrawn.length
     }
   };
 }
@@ -410,10 +451,14 @@ function studentCourses(studentId) {
       absent: me ? me.absent : 0,
       excused: me ? me.excused : 0,
       absencePct: me ? me.absencePct : 0,
+      rawAbsencePct: me ? me.rawAbsencePct : 0,
       status: me ? me.status : 'ok',
       statusLabel: me ? me.statusLabel : 'مسموح',
       statusBadge: me ? me.statusBadge : 'b-ok',
-      dates: me ? me.absenceDates : []
+      dates: me ? me.absenceDates : [],
+      excusedDates: me ? me.excusedDates : [],
+      hours: me ? me.hours : { total: 0, counted: 0, present: 0, absent: 0, excused: 0 },
+      kinds: me ? me.kinds : []
     };
   });
 }
