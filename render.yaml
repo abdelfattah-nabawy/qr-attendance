@@ -45,9 +45,9 @@ services:
         value: /opt/render/project/src/server/data/backups
       - key: NATIONAL_ID_MODE
         value: last4
-      # حسابات التجربة مقفولة نهائيًا: مفيش حسابات تجريبية بتتنشأ (v10)
+      # بيانات تجريبية لكل الأدوار (تتحذف بضغطة من صفحة النظام)
       - key: SEED_DEMO_ACCOUNTS
-        value: "0"
+        value: "1"
       # التسجيل الذاتي بالبريد مغلق: الحسابات من كشف الكلية
       - key: SELF_SIGNUP
         value: "0"

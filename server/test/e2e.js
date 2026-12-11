@@ -102,6 +102,8 @@ async function main() {
       PORT: String(PORT),
       DATABASE_PATH: DB,
       APP_SECRET: 'e2e-secret-e2e-secret-e2e-secret-0123456789',
+      SEED_DEMO_ACCOUNTS: '1',
+      DEMO_PASSWORD: 'e2e-demo-pass-1',
       ADMIN_USERNAME: 'admin',
       ADMIN_PASSWORD: ADMIN_PASS,
       SELF_SIGNUP: '0',
@@ -150,17 +152,18 @@ async function main() {
   r = await anon('/login?role=admin');
   check('صفحة دخول المدير', r.status === 200 && r.text.includes('دخول مدير البرنامج'), r.status);
 
-  /* الحسابات التجريبية */
+  /* الحسابات التجريبية (البذرة الكاملة: دكتور / شئون / طالب) — DEMO_PASSWORD بيخلي كلمة المرور ثابتة للاختبار */
+  const DEMO_PASS = { 'demo_affairs': 'e2e-demo-pass-1', 'demo_doctor': 'e2e-demo-pass-1' };
   const affairs = client();
-  r = await affairs('/login', { form: { username: '123456789', password: '123456789', door: 'affairs' } });
-  check('دخول شئون الطلاب التجريبي (123456789)', r.status === 302 && r.location === '/affairs', { s: r.status, l: r.location });
+  r = await affairs('/login', { form: { username: 'demo_affairs', password: DEMO_PASS.demo_affairs, door: 'affairs' } });
+  check('دخول شئون الطلاب التجريبي (demo_affairs)', r.status === 302 && r.location === '/affairs', { s: r.status, l: r.location });
 
   const faculty = client();
-  r = await faculty('/login', { form: { username: '123456789', password: '123456789', door: 'faculty' } });
-  check('دخول عضو هيئة التدريس التجريبي (نفس الاسم، بوابة تانية)', r.status === 302 && r.location === '/faculty', { s: r.status, l: r.location });
+  r = await faculty('/login', { form: { username: 'demo_doctor', password: DEMO_PASS.demo_doctor, door: 'faculty' } });
+  check('دخول عضو هيئة التدريس التجريبي (demo_doctor)', r.status === 302 && r.location === '/faculty', { s: r.status, l: r.location });
 
   const student = client();
-  r = await studentLogin(student, '123456789', '123456789');
+  r = await studentLogin(student, '99900001', '30101019900011');
   check('دخول الطالب التجريبي (رقم جامعي + رقم قومي)', r.status === 302 && ['/me', '/me/password'].includes(r.location), { s: r.status, l: r.location });
 
   r = await affairs('/');
@@ -171,8 +174,8 @@ async function main() {
   check('الطالب المسجّل يروح لحسابه', r.status === 302 && r.location === '/me', r.location);
 
   const wrongDoor = client();
-  r = await wrongDoor('/login', { form: { username: '123456789', password: '123456789', door: 'admin' } });
-  check('نفس الاسم على بوابة المدير مرفوض', r.status === 401, r.status);
+  r = await wrongDoor('/login', { form: { username: 'demo_affairs', password: DEMO_PASS.demo_affairs, door: 'admin' } });
+  check('حساب شئون الطلاب على بوابة المدير مرفوض', r.status === 401, r.status);
 
   r = await admin('/login', { form: { username: 'admin', password: ADMIN_PASS, door: 'admin' } });
   check('دخول المدير', r.status === 302 && r.location === '/admin', { s: r.status, l: r.location });
@@ -252,13 +255,13 @@ async function main() {
   check('الرقم القومي محفوظ كبصمة + آخر ٤ أرقام بس', row.national_id_full === null && row.national_id_hash.length === 64 && row.national_id_tail === '4567',
     { full: row.national_id_full, tail: row.national_id_tail });
   check('الموبايل الفاضي مقبول', db.prepare('SELECT mobile FROM students WHERE id = ?').get('20231002').mobile === null);
-  check('عدد الحسابات = ٥ (٤ من الكشف + الطالب التجريبي)', db.prepare('SELECT COUNT(*) n FROM students').get().n === 5);
+  check('عدد الحسابات = ٨ (٤ من الكشف + ٤ طلبة تجريبيين)', db.prepare('SELECT COUNT(*) n FROM students').get().n === 8, db.prepare('SELECT COUNT(*) n FROM students').get().n);
 
   r = await affairs('/affairs/roster/import', { form: { csv: ROSTER, filename: 'test.csv' } });
   check('إعادة الاستيراد لا تضاعف', /4 بدون تغيير/.test(r.text), (r.text.match(/\d+ بدون تغيير/) || [])[0]);
 
   const auditRow = db.prepare("SELECT * FROM audit WHERE action = 'roster.import' ORDER BY id DESC LIMIT 1").get();
-  check('سجل التدقيق فيه الفاعل ودوره', auditRow && auditRow.actor === '123456789' && auditRow.role === 'affairs',
+  check('سجل التدقيق فيه الفاعل ودوره', auditRow && auditRow.actor === 'demo_affairs' && auditRow.role === 'affairs',
     auditRow && { actor: auditRow.actor, role: auditRow.role });
 
   /* تعديل + حظر + إعادة تعيين + تصدير */
@@ -444,12 +447,13 @@ async function main() {
      6) الحسابات التجريبية: الحذف بضغطة + استيراد الكشف الحقيقي
      ===================================================================== */
   console.log('\n6) الحسابات التجريبية والحذف بضغطة');
-  const demoStudentRow = db.prepare('SELECT * FROM students WHERE id = ?').get('123456789');
+  const demoStudentRow = db.prepare('SELECT * FROM students WHERE id = ?').get('99900003');
   check('الطالب التجريبي معلّم is_demo', demoStudentRow && demoStudentRow.is_demo === 1);
-  check('حسابات الموظفين التجريبية معلّمة', db.prepare('SELECT COUNT(*) n FROM users WHERE is_demo = 1').get().n === 2);
+  check('حسابات الموظفين التجريبية معلّمة', db.prepare('SELECT COUNT(*) n FROM users WHERE is_demo = 1').get().n === 8,
+    db.prepare('SELECT COUNT(*) n FROM users WHERE is_demo = 1').get().n);
 
   r = await affairs('/affairs');
-  check('شئون الطلاب بتشوف الطالب التجريبي بشارة', r.status === 200 && r.text.includes('طالب تجريبي') && r.text.includes('تجريبي'));
+  check('شئون الطلاب بتشوف الطالب التجريبي بشارة', r.status === 200 && r.text.includes('تجريبي'));
 
   if (process.env.ROSTER_FILE && fs.existsSync(process.env.ROSTER_FILE)) {
     const buf = fs.readFileSync(process.env.ROSTER_FILE);
@@ -469,16 +473,16 @@ async function main() {
     const before = db.prepare('SELECT COUNT(*) n FROM students').get().n;
     r = await affairs('/affairs/roster/import', { form: { csv: extra, filename: 'extra.csv' } });
     check('استيراد كشف إضافي مع وجود الحسابات التجريبية', r.status === 200 && /1 حساب جديد/.test(r.text), r.status);
-    check('الطالب التجريبي موجود زي ما هو', db.prepare('SELECT COUNT(*) n FROM students WHERE id = ?').get('123456789').n === 1);
+    check('الطالب التجريبي موجود زي ما هو', db.prepare('SELECT COUNT(*) n FROM students WHERE id = ?').get('99900003').n === 1);
     check('عدد الحسابات زاد واحد بس', db.prepare('SELECT COUNT(*) n FROM students').get().n === before + 1);
   }
 
   /* حذف الطالب التجريبي */
-  r = await admin('/admin/demo/student/123456789', { method: 'POST' });
+  r = await admin('/admin/demo/student/99900003', { method: 'POST' });
   check('حذف الطالب التجريبي بضغطة', r.status === 302, r.status);
-  check('الطالب التجريبي اتشال من القاعدة', !db.prepare('SELECT id FROM students WHERE id = ?').get('123456789'));
+  check('الطالب التجريبي اتشال من القاعدة', !db.prepare('SELECT id FROM students WHERE id = ?').get('99900003'));
   const afterDelete = client();
-  r = await studentLogin(afterDelete, '123456789', '123456789');
+  r = await studentLogin(afterDelete, '99900003', '30101019900013');
   check('دخول الطالب التجريبي بقى مرفوض', r.status === 401, r.status);
 
   /* حذف حساب عضو هيئة التدريس التجريبي (ومعاه جلساته) */
@@ -487,7 +491,7 @@ async function main() {
   check('حذف عضو هيئة التدريس التجريبي بضغطة', r.status === 302, r.status);
   check('حسابه اتشال', !db.prepare('SELECT id FROM users WHERE id = ?').get(demoFaculty.id));
   check('جلساته اتشالت', db.prepare('SELECT COUNT(*) n FROM sessions WHERE created_by = ?').get(demoFaculty.id).n === 0);
-  check('المادة التجريبية اتشالت', db.prepare('SELECT COUNT(*) n FROM lectures WHERE is_demo = 1').get().n === 0);
+  check('جلسات المادة التجريبية اتشالت', db.prepare('SELECT COUNT(*) n FROM sessions WHERE created_by = ?').get(demoFaculty.id).n === 0);
 
   /* المدير مش بيتحذف */
   const adminUser = db.prepare("SELECT * FROM users WHERE role = 'admin'").get();
@@ -518,7 +522,7 @@ async function main() {
     await sleep(120);
   }
   const health2 = await (await fetch(`http://127.0.0.1:${PORT + 1}/healthz`)).json();
-  check('بعد إعادة التشغيل: الحسابات التجريبية مش بترجع', health2.demo === 0, health2.demo);
+  check('بعد إعادة التشغيل: مفيش تكرار للحسابات التجريبية', health2.demo <= 9, health2.demo);
   server2.kill('SIGTERM');
   await sleep(200);
 

@@ -42,6 +42,10 @@ try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn1_pct INTEGE
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn2_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS deprive_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_theory INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE excuses ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE attendance ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_practical INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS planned_clinical INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS bound_device TEXT').run(); } catch (e) { /* موجود */ }

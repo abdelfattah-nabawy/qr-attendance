@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/v7.js && node test/v8.js && node test/v9.js && node test/v10.js && node test/v11.js && node test/v12.js",
+    "test": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/v7.js && node test/v8.js && node test/v9.js && node test/v10.js && node test/v11.js && node test/v12.js && node test/v13.js",
     "test:affairs": "node test/affairs.js",
     "test:upgrade": "node test/upgrade.js",
     "test:all": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/upgrade.js",
@@ -23,7 +23,9 @@
     "test:v10": "node test/v10.js",
     "test:v11": "node test/v11.js",
     "test:v12": "node test/v12.js",
+    "test:v13": "node test/v13.js",
     "setup-link": "node scripts/setup-link.js",
+    "demo": "node scripts/demo.js",
     "shots:v6": "node test/shots-v6.js"
   },
   "engines": {

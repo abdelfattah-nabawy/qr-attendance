@@ -116,6 +116,8 @@ async function main() {
       ADMIN_USERNAME: 'admin',
       ADMIN_PASSWORD: ADMIN_PASS,
       SELF_SIGNUP: '0',
+      SEED_DEMO_ACCOUNTS: '1',
+      DEMO_PASSWORD: 'v5-demo-pass-1',
       NATIONAL_ID_MODE: 'last4',
       NODE_ENV: 'development',
       MAIL_MODE: 'dev',

@@ -1015,6 +1015,7 @@ function systemView(req, res, extra = {}) {
     email: N.emailStats(),
     weekly: config.weekly,
     thresholds: REG.collegeThresholds(),
+    demo: DEMOSEED.counts(),
     notice: extra.notice || (req.query.notice ? String(req.query.notice).slice(0, 200) : null),
     error: extra.error || (req.query.e ? String(req.query.e).slice(0, 200) : null)
   }));
@@ -1945,6 +1946,7 @@ const DEPT = require('./src/dept');
 const VDept = require('./src/views-dept');
 const SETUP = require('./src/setup-links');
 const AUTO = require('./src/auto-warnings');
+const DEMOSEED = require('./src/demo-seed');
 const VSetup = require('./src/views-setup');
 const LETTERS = require('./src/letters');
 const PDF = require('./src/pdf');
@@ -2381,6 +2383,19 @@ app.post('/dept/courses/:id', deptOnly, (req, res) => {
   const out = DEPT.updateCourse(req.user, req.params.id, req.body, req.user);
   if (!out.ok) return res.redirect('/dept/courses/' + encodeURIComponent(req.params.id) + '?e=' + encodeURIComponent(out.error));
   res.redirect('/dept/courses/' + out.lecture.id + '?notice=' + encodeURIComponent('تم حفظ المادة.'));
+});
+
+/* ---------- البيانات التجريبية: توليد وحذف بضغطة ---------- */
+app.post('/admin/demo/seed', adminOnly, (req, res) => {
+  const out = DEMOSEED.seed();
+  res.redirect('/admin/system?notice=' + encodeURIComponent(
+    'البيانات التجريبية جاهزة: ' + (out.created.length ? out.created.join(' · ') : 'موجودة بالفعل')));
+});
+
+app.post('/admin/demo/purge', adminOnly, (req, res) => {
+  const out = DEMOSEED.purge(req.user);
+  res.redirect('/admin/system?notice=' + encodeURIComponent(
+    `اتشال ${out.users} حساب و${out.students} طالب و${out.lectures} مادة تجريبية — الكشف الحقيقي زي ما هو.`));
 });
 
 /* ---------- errors ---------- */

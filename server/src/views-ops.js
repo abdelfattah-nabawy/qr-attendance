@@ -129,7 +129,25 @@ function statsPage({ user, data, notice = null }) {
 /* =======================================================================
    النظام: النسخ الاحتياطي + حالة الإيميل
    ======================================================================= */
-function systemPage({ user, backup, backups, email, weekly, thresholds = null, notice = null, error = null }) {
+function systemPage({ user, backup, backups, email, weekly, thresholds = null, notice = null, error = null, demo = null }) {
+  const demoBox = `
+    <div class="card" style="margin-top:16px">
+      <div class="card-h"><h3>البيانات التجريبية</h3>
+        <span class="pill">${demo ? `${demo.users} حساب · ${demo.students} طالب · ${demo.lectures} مادة` : '—'}</span></div>
+      <div class="card-b">
+        <p class="small muted">بيانات تجريبية لكل الأدوار (دكتور، منسق قسم، شئون، مدير شئون، عميد، وكيل، طالب) مع مادة وجلسات
+          وحضور وأعذار. الحذف بيشيل التجريبي بس — الكشف الحقيقي ما بيتلمسش.</p>
+        <div class="row" style="gap:10px">
+          <form method="post" action="/admin/demo/seed" style="display:inline">
+            <button class="btn btn-p btn-sm">${icon('plus')}جهّز البيانات التجريبية</button>
+          </form>
+          <form method="post" action="/admin/demo/purge" style="display:inline">
+            <button class="btn btn-o btn-sm">${icon('x')}احذف كل التجريبي</button>
+          </form>
+        </div>
+      </div>
+    </div>`;
+
   const rows = backups.map((b) => `
     <tr class="${b.exists ? '' : 'row-off'}">
       <td class="nowrap"><div class="cell-main">${esc(fmtDate(b.created_at))}</div>
@@ -164,6 +182,7 @@ function systemPage({ user, backup, backups, email, weekly, thresholds = null, n
         <p class="muted small">نسخة كاملة من البيانات كل يوم، وآخر ${backup.keep} نسخة محفوظة — بتنزل من هنا بضغطة، والاسترجاع بضغطة.</p></div>
     </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
+    ${demoBox}
     <div class="card" style="margin-bottom:16px">
       <div class="card-h"><h3>عتبات اللائحة (الكلية)</h3>
         <span class="tiny muted">${thresholds ? `الحالي: ${thresholds.warn1}% · ${thresholds.warn2}% · ${thresholds.deprive}%` : ''}</span></div>

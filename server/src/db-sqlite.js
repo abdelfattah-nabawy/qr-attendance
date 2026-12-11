@@ -514,6 +514,10 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('sessions', 'kind', "TEXT NOT NULL DEFAULT 'نظري'");
   addColumn('lectures', 'warn1_pct', 'INTEGER');
   addColumn('lectures', 'planned_theory', 'INTEGER');
+  addColumn('sessions', 'is_demo', 'INTEGER');
+  addColumn('excuses', 'is_demo', 'INTEGER');
+  addColumn('enrollments', 'is_demo', 'INTEGER');
+  addColumn('attendance', 'is_demo', 'INTEGER');
   addColumn('lectures', 'planned_practical', 'INTEGER');
   addColumn('lectures', 'planned_clinical', 'INTEGER');
   addColumn('students', 'bound_device', 'TEXT');

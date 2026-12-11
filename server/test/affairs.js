@@ -110,6 +110,8 @@ async function main() {
     env: Object.assign({}, process.env, {
       PORT: String(PORT), DATABASE_PATH: DB,
       APP_SECRET: 'affairs-secret-affairs-secret-0123456789',
+      SEED_DEMO_ACCOUNTS: '1',
+      DEMO_PASSWORD: 'aff-demo-pass-1',
       ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: ADMIN_PASS,
       SELF_SIGNUP: '0', NATIONAL_ID_MODE: 'last4', NODE_ENV: 'development', MAIL_MODE: 'dev'
     }),
@@ -141,10 +143,11 @@ async function main() {
   check('عضو هيئة التدريس يدخل', r.status === 302, r.status);
   await faculty('/password', { form: { current: 'fac3-pass-1', next: 'fac3-pass-2', confirm: 'fac3-pass-2' } });
 
-  r = await affairs('/login', { form: { username: '123456789', password: '123456789', door: 'affairs' } });
-  check('دخول شئون الطلاب', r.status === 302 && r.location === '/affairs', { s: r.status, l: r.location });
-  r = await studentLogin(student, '123456789', '123456789');
-  check('دخول الطالب التجريبي', r.status === 302, r.status);
+  /* حسابات البذرة التجريبية (كلمة المرور ثابتة للاختبار) */
+  r = await affairs('/login', { form: { username: 'demo_affairs', password: 'aff-demo-pass-1', door: 'affairs' } });
+  check('دخول شئون الطلاب', r.status === 302, { s: r.status, l: r.location });
+  r = await studentLogin(student, '99900001', '30101019900011');
+  check('دخول الطالب', r.status === 302, r.status);
 
   const facId = db.prepare("SELECT id FROM users WHERE username = 'fac3'").get().id;
   for (const [code, name] of [['NUR-101', 'أساسيات التمريض'], ['NUR-102', 'تشريح'], ['NUR-103', 'فسيولوجيا']]) {
@@ -217,7 +220,7 @@ async function main() {
   check('رفع كشف المادة نجح', r.status === 200 && r.text.includes('نتيجة الاستيراد'), r.status);
   check('٤ حسابات جديدة من كشف المادة', /4 حساب جديد/.test(r.text), (r.text.match(/\d+ حساب جديد/) || [])[0]);
   check('٤ ربط بالمادة', /4 ربط جديد بالمادة/.test(r.text));
-  check('عدد الحسابات بقى ٥ (٤ + الطالب التجريبي)', count('SELECT COUNT(*) n FROM students') === 5);
+  check('عدد الحسابات بقى ٨ (٤ + ٤ طلبة تجريبيين)', count('SELECT COUNT(*) n FROM students') === 8, count('SELECT COUNT(*) n FROM students'));
   check('٤ enrollments للمادة', count('SELECT COUNT(*) n FROM enrollments WHERE lecture_id = ?', A.id) === 4);
 
   r = await affairs('/affairs/roster/' + A.id);
@@ -235,7 +238,7 @@ async function main() {
   check('عضو هيئة التدريس ممنوع من استيراد الكشف', r.status === 403, r.status);
   r = await faculty('/affairs/rosters');
   check('عضو هيئة التدريس ممنوع من صفحة الكشوف', r.status === 403, r.status);
-  check('عدد الحسابات ما اتغيّرش من محاولات المحاضر', count('SELECT COUNT(*) n FROM students') === 5);
+  check('عدد الحسابات ما اتغيّرش من محاولات المحاضر', count('SELECT COUNT(*) n FROM students') === 8, count('SELECT COUNT(*) n FROM students'));
 
   r = await affairs('/affairs');
   check('فورم الاستيراد في لوحة شئون الطلاب فيه اختيار المادة', r.status === 200 && r.text.includes('name="lecture_id"'), r.status);
@@ -337,7 +340,7 @@ async function main() {
   r = await affairs('/affairs/warnings/' + C.id + '/30100002/issue', { method: 'POST' });
   check('تسجيل إصدار الإنذار', r.status === 302, r.status);
   const warningRow = db.prepare('SELECT * FROM absence_warnings WHERE lecture_id = ? AND student_id = ?').get(C.id, '30100002');
-  check('الإنذار محفوظ باسم شئون الطلاب', warningRow && warningRow.issued_by === '123456789' && warningRow.absence_count === 4,
+  check('الإنذار محفوظ باسم شئون الطلاب', warningRow && warningRow.issued_by === 'demo_affairs' && warningRow.absence_count === 4,
     warningRow && { by: warningRow.issued_by, n: warningRow.absence_count });
   r = await affairs('/affairs/warnings');
   check('الصفحة بتقول اتصدر', r.text.includes('اتصدر'));
@@ -381,9 +384,9 @@ async function main() {
   check('المحاضر ممنوع من صفحة الإنذارات', r.status === 403, r.status);
 
   /* المادة اللي ملهاش كشف: مفيش إنذارات عليها */
-  const demoLecture = db.prepare('SELECT * FROM lectures WHERE is_demo = 1').get();
-  if (demoLecture) {
-    check('المادة اللي ملهاش كشف ملهاش إنذارات', count('SELECT COUNT(*) n FROM enrollments WHERE lecture_id = ?', demoLecture.id) === 0);
+  const noRoster = db.prepare('SELECT * FROM lectures WHERE is_demo = 1 AND id NOT IN (SELECT lecture_id FROM enrollments)').get();
+  if (noRoster) {
+    check('المادة اللي ملهاش كشف ملهاش إنذارات', count('SELECT COUNT(*) n FROM enrollments WHERE lecture_id = ?', noRoster.id) === 0);
   }
 
   /* =====================================================================

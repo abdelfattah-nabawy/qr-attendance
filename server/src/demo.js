@@ -64,6 +64,13 @@ function retireDemoAccounts(actor) {
 }
 
 function seedDemoAccounts() {
+  if (config.seedDemoAccounts) {
+    /* البذرة الكاملة (كل الأدوار + مادة + جلسات + أعذار) */
+    const full = require('./demo-seed');
+    const out = full.seed();
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('demo.seeded', ?)").run(nowIso());
+    return { ok: true, created: out.created, lectureId: out.lectureId, full: true };
+  }
   if (!config.seedDemoAccounts) {
     const retired = retireDemoAccounts(null);
     return { ok: false, reason: 'SEED_DEMO_ACCOUNTS off', created: [], retired };
