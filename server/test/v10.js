@@ -207,7 +207,19 @@ async function main() {
   check('الحساب الكامل بيدخل وبيتطلب تغيير كلمة المرور', r.status === 302 && r.location === '/password', r.location);
   r = await full('/password', { form: { current: 'hudoor-temp-pass-1', next: 'hudoor-strong-2', confirm: 'hudoor-strong-2' } });
   check('وبيغيّرها', r.status === 302 && String(r.location).includes('saved=1'), r.location);
-  for (const path of ['/admin', '/sessions', '/courses', '/affairs', '/admin/users', '/admin/doctors', '/admin/staff/import', '/timetable', '/stats', '/admin/system']) {
+  const facC = client();
+  await facC('/login', { form: { username: 'fac10', password: 'fac10-pass-1', door: 'faculty' } });
+  await facC('/password', { form: { current: 'fac10-pass-1', next: 'fac10-pass-2', confirm: 'fac10-pass-2' } });
+  r = await facC('/admin/users');
+  check('عضو هيئة التدريس لسه ممنوع من حسابات الموظفين', r.status === 403, r.status);
+  r = await facC('/admin/doctors');
+  check('وممنوع من إدارة الدكاترة', r.status === 403, r.status);
+  const adminRoutes = ['/admin', '/sessions', '/courses', '/affairs', '/admin/users', '/admin/doctors', '/admin/staff/import',
+    '/timetable', '/stats', '/admin/system', '/admin/setup-links',
+    '/faculty', '/lectures', '/reports',
+    '/affairs/attendance', '/affairs/rosters', '/affairs/warnings', '/affairs/deprived', '/affairs/excuses',
+    '/affairs/reports', '/affairs/letters', '/affairs/audit'];
+  for (const path of adminRoutes) {
     r = await full(path);
     check('الحساب الكامل بيفتح ' + path, r.status === 200, r.status);
   }

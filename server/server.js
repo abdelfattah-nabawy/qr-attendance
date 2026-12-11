@@ -1727,7 +1727,7 @@ app.delete('/api/session/:id/mark/:sid', teaching, loadOwnSession, (req, res) =>
 /* =======================================================================
    لوحة عضو هيئة التدريس
    ======================================================================= */
-app.get('/faculty', requireRole('faculty'), (req, res) => {
+app.get('/faculty', requireRole('admin', 'faculty'), (req, res) => {
   const lectures = myLectures(req.user);
   const openSession = db.prepare(`SELECT s.*, l.code AS lecture_code FROM sessions s
     LEFT JOIN lectures l ON l.id = s.lecture_id

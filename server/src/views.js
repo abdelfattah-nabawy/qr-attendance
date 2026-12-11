@@ -64,6 +64,9 @@ function navFor(user) {
       ['/admin/staff/import', 'import', 'استيراد حسابات'],
       ['/timetable', 'timetable', 'الجدول'],
       ['/stats', 'stats', 'الإحصائيات'],
+      ['/faculty', 'faculty', 'لوحة التدريس'],
+      ['/lectures', 'lectures', 'مواد التدريس'],
+      ['/reports', 'reports', 'تقاريري'],
       ['/admin/setup-links', 'setup', 'روابط الإعداد'],
       ['/admin/system', 'system', 'النظام']
     ];
