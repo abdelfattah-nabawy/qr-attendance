@@ -125,8 +125,10 @@ function openDueSessions(now = new Date()) {
     if (local.minutes < start || local.minutes > start + GRACE_MINUTES) return;
     if (!slot.owner_user_id) return; // من غير محاضر مسند، مينفعش تفتح جلسة باسمه
 
-    const already = db.prepare(`SELECT id FROM sessions WHERE timetable_slot_id = ?
-      AND substr(opened_at, 1, 10) = ?`).get(slot.id, local.date);
+    /* opened_at محفوظ UTC و«النهاردة» بتوقيت الكلية — بنقارن بالتاريخ المحلي،
+       وإلا بين نص الليل والساعة ٢ الجلسة بتتفتح مرتين. */
+    const already = db.prepare('SELECT id, opened_at FROM sessions WHERE timetable_slot_id = ?').all(slot.id)
+      .some((r) => localNow(new Date(r.opened_at)).date === local.date);
     if (already) return;
 
     const id = T.randomId(6);

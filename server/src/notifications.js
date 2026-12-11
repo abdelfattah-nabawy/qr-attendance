@@ -173,23 +173,29 @@ async function sendPendingEmails(limit = 50) {
  * «الأسبوع» بيتحسب بتوقيت الكلية (السبت → الجمعة).
  */
 function weeklySummaryFor(studentId, week) {
-  const rows = db.prepare(`SELECT l.code, l.name,
-      COUNT(s.id) AS sessions,
-      SUM(CASE WHEN a.id IS NULL THEN 1 ELSE 0 END) AS absent
+  /* التواريخ في القاعدة UTC، والأسبوع بتوقيت الكلية — بنقارن بالتاريخ المحلي،
+     وإلا الجلسات بين نص الليل والساعة ٢ بتتحسب على اليوم اللي قبله. */
+  const rows = db.prepare(`SELECT s.id AS session_id, s.opened_at, a.id AS attendance_id, l.code, l.name
     FROM enrollments e
     JOIN lectures l ON l.id = e.lecture_id
     JOIN sessions s ON s.lecture_id = e.lecture_id AND s.status = 'closed'
     LEFT JOIN attendance a ON a.session_id = s.id AND a.student_id = e.student_id
     WHERE e.student_id = ?
-      AND substr(s.opened_at, 1, 10) BETWEEN ? AND ?
-    GROUP BY l.id, l.code, l.name
-    ORDER BY l.code`).all(String(studentId), week.start, week.end);
+    ORDER BY l.code, s.opened_at`).all(String(studentId));
 
-  const lectures = rows.map((r) => {
-    const sessions = Number(r.sessions) || 0;
-    const absent = Math.min(sessions, Number(r.absent) || 0);
-    return { code: r.code, name: r.name, sessions, absent, present: sessions - absent };
+  const byLecture = new Map();
+  rows.forEach((r) => {
+    const day = clock.localNow(new Date(r.opened_at)).date;
+    if (day < week.start || day > week.end) return;
+    if (!byLecture.has(r.code)) byLecture.set(r.code, { code: r.code, name: r.name, sessions: 0, absent: 0 });
+    const agg = byLecture.get(r.code);
+    agg.sessions += 1;
+    if (r.attendance_id == null) agg.absent += 1;
   });
+
+  const lectures = Array.from(byLecture.values()).map((l) => ({
+    code: l.code, name: l.name, sessions: l.sessions, absent: l.absent, present: l.sessions - l.absent
+  }));
   return {
     lectures,
     sessions: lectures.reduce((n, l) => n + l.sessions, 0),

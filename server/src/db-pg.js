@@ -33,6 +33,9 @@ db.prepare("INSERT INTO meta (key, value) VALUES ('schema.version', '6.1') ON CO
 
 /* ترقية آمنة: عمود مستوى المادة + ربط الدكاترة القدامى بجدول الربط */
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS level TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS department TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS level INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('CREATE INDEX IF NOT EXISTS idx_students_level ON students(level)').run(); } catch (e) { /* موجود */ }
 try {
   db.prepare(`INSERT INTO lecture_teachers (lecture_id, user_id, is_primary, created_at, created_by)
     SELECT l.id, l.owner_user_id, 1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), 'system'

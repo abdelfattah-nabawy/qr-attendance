@@ -116,4 +116,17 @@ function approvedSessions(studentId = null, lectureId = null) {
   return db.prepare(`SELECT student_id, session_id FROM excuses WHERE ${where.join(' AND ')}`).all(...params);
 }
 
-module.exports = { MAX_IMAGE_BYTES, MIMES, submit, byId, image, list, counts, review, approvedSessions };
+/** غياب الطالب في الجلسات المنتهية */
+function absencesFor(studentId) {
+  return db.prepare(`SELECT s.id AS session_id, s.opened_at, s.title,
+      l.code AS lecture_code, l.name AS lecture_name, l.id AS lecture_id
+    FROM sessions s
+    JOIN enrollments en ON en.lecture_id = s.lecture_id AND en.student_id = ?
+    LEFT JOIN lectures l ON l.id = s.lecture_id
+    WHERE s.status = 'closed'
+      AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.session_id = s.id AND a.student_id = ?)
+    ORDER BY s.opened_at DESC LIMIT 200`).all(String(studentId), String(studentId));
+}
+
+module.exports = {
+  absencesFor, MAX_IMAGE_BYTES, MIMES, submit, byId, image, list, counts, review, approvedSessions };

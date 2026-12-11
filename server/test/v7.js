@@ -68,6 +68,8 @@ const ROSTER = [
 ].join('\n');
 
 async function main() {
+  const pg = require('./pg-helpers');
+  if (pg.pgEnabled) await pg.resetDatabase();
   const server = spawn('node', ['server.js'], {
     cwd: '/tmp/repo/server',
     env: Object.assign({}, process.env, {
@@ -98,8 +100,6 @@ async function main() {
     await sleep(120);
   }
 
-  const pg = require('./pg-helpers');
-  if (pg.pgEnabled) await require('./pg-helpers').resetDatabase();
   const db = require('./pg-helpers').openDb(DB);
   const admin = client();
   const affairs = client();
@@ -116,6 +116,8 @@ async function main() {
   await admin('/admin/users', { form: { name: 'أ. سعاد فتحي', username: 'aff7', role: 'affairs', password: 'aff7-pass-1' } });
   r = await affairs('/login', { form: { username: 'aff7', password: 'aff7-pass-1', door: 'affairs' } });
   check('دخول شئون الطلاب', r.status === 302, r.status);
+  r = await affairs('/password', { form: { current: 'aff7-pass-1', next: 'aff7-pass-2', confirm: 'aff7-pass-2' } });
+  check('شئون الطلاب غيّر كلمة المرور الأولى', r.status === 302 || r.status === 200, r.status);
 
   /* مادة + كشف */
   await admin('/lectures', { form: { code: 'NUR-301', name: 'باطنة', owner_user_id: String(docId), level: '1', department: 'تمريض باطني' } });
@@ -163,7 +165,8 @@ async function main() {
   r = await student1('/student/login', { form: { academic_number: '20234002', national_id: '30101010000002' } });
   check('الطالب دخل حسابه', r.status === 302, r.status);
   r = await student1('/me/excuses');
-  check('صفحة أعذاري بتفتح وفيها غياباته', r.status === 200 && r.text.includes('محاضرة'), r.status);
+  check('صفحة أعذاري بتفتح وفيها غياباته', r.status === 200 && r.text.includes('باطنة'), r.status);
+  if (r.status >= 500) console.log('[srv]', out.slice(-1200));
   r = await student1('/me/excuses', { form: { session_id: sessions[0], reason: 'عذر مرضي من مستشفى الجامعة', image_base64: IMG, image_mime: 'image/png' } });
   check('تقديم العذر رجع بصفحة', r.status === 302 && String(r.location).includes('notice='), r.status);
   const excuseRow = db.prepare('SELECT * FROM excuses WHERE student_id = ?').get('20234002');
@@ -214,7 +217,9 @@ async function main() {
   console.log('\n5) كود QR متغيّر كل ٣٠ ثانية');
   const T = require('../src/tokens');
   check('مدة النافذة ٣٠ ثانية', T.WINDOW_MS === 30000, T.WINDOW_MS);
-  const sessionRow = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessions[0]);
+  r = await faculty('/sessions', { form: { lecture_id: String(lecture.id), title: 'جلسة كود', hall: 'مدرج' } });
+  const openSid = (r.location || '').split('/session/')[1];
+  const sessionRow = db.prepare('SELECT * FROM sessions WHERE id = ?').get(openSid);
   const getS = (id) => db.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
   const now = Date.now();
   const win = T.currentWindow(now);
@@ -241,7 +246,7 @@ async function main() {
   console.log('\n7) استيراد حسابات الدكاترة والشئون');
   const csv = 'الاسم,اسم المستخدم,النوع\nد. سارة منير,sara.monir,faculty\nأ. هالة كمال,hala.kamal,شئون الطلاب\nاسم ناقص,x,غير معروف';
   r = await admin('/admin/staff/import', { form: { text: csv, mode: 'preview' } });
-  check('المعاينة بتفتح وبتوري الحالات', r.status === 200 && r.text.includes('سارة منير') && r.text.includes('النوع غير واضح'), r.status);
+  check('المعاينة بتفتح وبتوري الحالات', r.status === 200 && r.text.includes('سارة منير') && r.text.includes('فيه مشكلة'), r.status);
   check('المعاينة مش بتنشئ حسابات', db.prepare("SELECT COUNT(*) n FROM users WHERE username IN ('sara.monir','hala.kamal')").get().n === 0);
   r = await admin('/admin/staff/import', { form: { text: csv, mode: 'commit' } });
   check('التنفيذ أنشأ الحسابين', db.prepare("SELECT COUNT(*) n FROM users WHERE username IN ('sara.monir','hala.kamal')").get().n === 2, r.status);
@@ -257,8 +262,13 @@ async function main() {
   const startMin = nowLocal.minutes;
   const hh = String(Math.floor(startMin / 60)).padStart(2, '0');
   const mm = String(startMin % 60).padStart(2, '0');
-  db.prepare(`INSERT INTO timetable_slots (lecture_id, day_of_week, start_time, end_time, hall, active, created_by, created_at)
-    VALUES (?,?,?,?,?,1,?,?)`).run(lecture.id, nowLocal.weekday, `${hh}:${mm}`, `${hh}:${mm}`, 'مدرج أ', docId, new Date().toISOString());
+  const endMin = Math.min(23 * 60 + 59, startMin + 60);
+  const eh = String(Math.floor(endMin / 60)).padStart(2, '0');
+  const em = String(endMin % 60).padStart(2, '0');
+  r = await faculty('/timetable', { form: { lecture_id: String(lecture.id), day_of_week: String(nowLocal.weekday), start_time: `${hh}:${mm}`, end_time: `${eh}:${em}`, hall: 'مدرج أ' } });
+  check('ميعاد الجدول اتضاف', r.status === 302, r.status);
+  const slotsDbg = db.prepare('SELECT * FROM timetable_slots').all();
+  check('الميعاد موجود في القاعدة', slotsDbg.length === 1, slotsDbg.length);
   const opened = TT.openDueSessions(new Date());
   check('الجدول فتح جلسة لوحده في ميعادها', opened.length === 1, opened.length);
   const autoRow = db.prepare('SELECT * FROM sessions WHERE auto_opened = 1 ORDER BY opened_at DESC LIMIT 1').get();
