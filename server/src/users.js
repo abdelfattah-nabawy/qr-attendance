@@ -14,9 +14,20 @@ const { db } = require('./db');
 const { hashPassword, verifyPassword } = require('./auth');
 const audit = require('./audit');
 
-const ROLES = ['admin', 'affairs', 'faculty'];
-const ASSIGNABLE = ['affairs', 'faculty'];
-const ROLE_LABEL = { admin: 'مدير النظام', affairs: 'شئون الطلاب', faculty: 'عضو هيئة تدريس' };
+const ROLES = ['admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'];
+const ASSIGNABLE = ['affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'];
+/* أدوار إشراف: بتشوف التقارير والكشوف والخطابات — قراءة بس، مفيش تعديل */
+const OVERSIGHT = ['vice_dean', 'dean'];
+/* كل الأدوار اللي بتشوف شغل شئون الطلاب */
+const AFFAIRS_LIKE = ['admin', 'affairs', 'affairs_manager'];
+const ROLE_LABEL = {
+  admin: 'مدير البرنامج',
+  affairs: 'شئون الطلاب',
+  affairs_manager: 'مدير شؤون الطلاب',
+  vice_dean: 'وكيل الكلية',
+  dean: 'عميد الكلية',
+  faculty: 'عضو هيئة تدريس'
+};
 
 /* ---------- كلمة مرور مؤقتة تُعرض مرة واحدة ---------- */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -144,7 +155,7 @@ function authenticate(username, password, role) {
 }
 
 module.exports = {
-  ROLES, ASSIGNABLE, ROLE_LABEL, USERNAME_RE,
+  ROLES, ASSIGNABLE, OVERSIGHT, AFFAIRS_LIKE, ROLE_LABEL, USERNAME_RE,
   tempPassword, putOnce, takeOnce,
   findByLogin, byId, listStaff, listFaculty, countByRole,
   createStaff, setActive, resetPassword, changeOwnPassword, deleteStaff, authenticate

@@ -76,6 +76,22 @@ const ROSTER = [
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** دخول طالب: بيكمّل تغيير كلمة المرور الإجباري (v9) وبيرجّع رد الدخول الأصلي */
+async function studentLogin(c, academic, secret) {
+  const tries = [secret, academic, academic + '-pw1'];
+  let res = null;
+  for (const s of tries) {
+    res = await c('/student/login', { form: { academic_number: academic, national_id: s } });
+    if (res.status !== 401) break;
+  }
+  if (res && res.status === 302 && String(res.location).startsWith('/me/password')) {
+    await c('/me/password', { form: { current: academic, next: academic + '-pw1', confirm: academic + '-pw1' } });
+    await c('/me/password', { form: { current: tries[0], next: academic + '-pw1', confirm: academic + '-pw1' } });
+  }
+  return res;
+}
+
+
 async function main() {
   const pg = require('./pg-helpers');
   await pg.resetDatabase();
@@ -132,7 +148,7 @@ async function main() {
   r = await anon('/login?role=faculty');
   check('صفحة دخول هيئة التدريس', r.status === 200 && r.text.includes('دخول عضو هيئة التدريس'), r.status);
   r = await anon('/login?role=admin');
-  check('صفحة دخول المدير', r.status === 200 && r.text.includes('دخول مدير النظام'), r.status);
+  check('صفحة دخول المدير', r.status === 200 && r.text.includes('دخول مدير البرنامج'), r.status);
 
   /* الحسابات التجريبية */
   const affairs = client();
@@ -144,8 +160,8 @@ async function main() {
   check('دخول عضو هيئة التدريس التجريبي (نفس الاسم، بوابة تانية)', r.status === 302 && r.location === '/faculty', { s: r.status, l: r.location });
 
   const student = client();
-  r = await student('/student/login', { form: { academic_number: '123456789', national_id: '123456789' } });
-  check('دخول الطالب التجريبي (رقم جامعي + رقم قومي)', r.status === 302 && r.location === '/me', { s: r.status, l: r.location });
+  r = await studentLogin(student, '123456789', '123456789');
+  check('دخول الطالب التجريبي (رقم جامعي + رقم قومي)', r.status === 302 && ['/me', '/me/password'].includes(r.location), { s: r.status, l: r.location });
 
   r = await affairs('/');
   check('شئون الطلاب المسجّل يروح لوحته', r.status === 302 && r.location === '/affairs', r.location);
@@ -382,8 +398,8 @@ async function main() {
   check('بدون دخول: يطلب تسجيل الدخول', r.status === 401 && r.json.reason === 'login');
 
   const studentA = client();
-  r = await studentA('/student/login', { form: { academic_number: '20231001', national_id: '30001011234567' } });
-  check('الطالب يدخل بالرقم الجامعي + الرقم القومي', r.status === 302 && r.location === '/me', { s: r.status, l: r.location });
+  r = await studentLogin(studentA, '20231001', '30001011234567');
+  check('الطالب يدخل بالرقم الجامعي + الرقم القومي', r.status === 302 && ['/me', '/me/password'].includes(r.location), { s: r.status, l: r.location });
   r = await studentA('/me');
   check('صفحة حسابي بتعرض اسمه', r.status === 200 && r.text.includes('مريم أحمد عبد الله'));
   check('الرقم القومي معروض مموّه', r.text.includes('••••••••••4567') && !r.text.includes('30001011234567'));
@@ -401,7 +417,7 @@ async function main() {
   r = await faculty('/api/session/' + session1 + '/qr');
   const code = r.json.code;
   const studentB = client();
-  await studentB('/student/login', { form: { academic_number: '20231002', national_id: '30001011234575' } });
+  await studentLogin(studentB, '20231002', '30001011234575');
   r = await studentB('/api/code', { json: { code, device: 'DEV-2' } });
   check('الكود اليدوي بيصرف تذكرة', r.status === 200 && !!r.json.ticket, r.json);
   r = await studentB('/api/checkin', { json: { ticket: r.json.ticket, device: 'DEV-2' } });
@@ -412,7 +428,7 @@ async function main() {
   check('قفل الجهاز اتسجّل بعد الحضور', !!lockRow);
   const sameDevice = client();
   sameDevice.jar.set('hudoor_device', studentA.jar.get('hudoor_device'));
-  await sameDevice('/student/login', { form: { academic_number: '20231004', national_id: '30001011234583' } });
+  await studentLogin(sameDevice, '20231004', '30001011234583');
   r = await sameDevice('/api/handshake', { json: { token, device: 'DEV-TEST', fp: '' } });
   check('نفس الجهاز ممنوع يسجّل طالبًا تاني', r.status === 403 && r.json.reason === 'device_lock', r.json);
   r = await affairs('/affairs/locks/release-all', { method: 'POST' });
@@ -462,7 +478,7 @@ async function main() {
   check('حذف الطالب التجريبي بضغطة', r.status === 302, r.status);
   check('الطالب التجريبي اتشال من القاعدة', !db.prepare('SELECT id FROM students WHERE id = ?').get('123456789'));
   const afterDelete = client();
-  r = await afterDelete('/student/login', { form: { academic_number: '123456789', national_id: '123456789' } });
+  r = await studentLogin(afterDelete, '123456789', '123456789');
   check('دخول الطالب التجريبي بقى مرفوض', r.status === 401, r.status);
 
   /* حذف حساب عضو هيئة التدريس التجريبي (ومعاه جلساته) */

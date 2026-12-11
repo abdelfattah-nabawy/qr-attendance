@@ -67,7 +67,7 @@ function navFor(user) {
       ['/admin/system', 'system', 'النظام']
     ];
   }
-  if (user.role === 'affairs') {
+  if (user.role === 'affairs' || user.role === 'affairs_manager') {
     return [
       ['/affairs', 'affairs', 'الطلاب'],
       ['/affairs/attendance', 'attendance', 'الحضور'],
@@ -81,6 +81,16 @@ function navFor(user) {
       ['/admin/doctors', 'doctors', 'الدكاترة'],
       ['/courses', 'courses', 'المواد'],
       ['/stats', 'stats', 'الإحصائيات']
+    ];
+  }
+  if (user.role === 'vice_dean' || user.role === 'dean') {
+    return [
+      ['/stats', 'stats', 'الإحصائيات'],
+      ['/affairs/deprived', 'deprived', 'الحرمان'],
+      ['/affairs/reports', 'reports', 'التقارير'],
+      ['/affairs/letters', 'letters', 'الخطابات'],
+      ['/courses', 'courses', 'المواد'],
+      ['/password', 'password', 'كلمة المرور']
     ];
   }
   return [['/faculty', 'dashboard', 'لوحتي'], ['/sessions', 'sessions', 'جلساتي'], ['/lectures', 'lectures', 'موادي'],
@@ -179,16 +189,22 @@ function landingPage() {
 }
 
 const DOOR_META = {
-  admin: { title: 'دخول مدير النظام', sub: 'إدارة النظام والحسابات والجلسات.', icon: 'lock' },
+  admin: { title: 'دخول مدير البرنامج', sub: 'إدارة النظام والحسابات والجلسات.', icon: 'lock' },
   affairs: { title: 'دخول شئون الطلاب', sub: 'كشوف المواد، بيانات الطلاب، ومتابعة الحضور والإنذارات.', icon: 'users' },
+  affairs_manager: { title: 'دخول مدير شؤون الطلاب', sub: 'كل أعمال شئون الطلاب وإعادة تعيين كلمات المرور.', icon: 'users' },
+  vice_dean: { title: 'دخول وكيل الكلية', sub: 'عرض التقارير والكشوف والخطابات — قراءة فقط.', icon: 'eye' },
+  dean: { title: 'دخول عميد الكلية', sub: 'عرض التقارير والكشوف والخطابات — قراءة فقط.', icon: 'eye' },
   faculty: { title: 'دخول عضو هيئة التدريس', sub: 'جلساتك وموادك وحضور طلابك.', icon: 'book' }
 };
 
 function loginPage({ door = null, error = null, next = '/' }) {
   const meta = DOOR_META[door] || { title: 'تسجيل الدخول', sub: 'لحسابات شئون الطلاب وأعضاء هيئة التدريس وإدارة النظام.', icon: 'key' };
   const others = [
-    ['admin', 'مدير النظام'],
+    ['admin', 'مدير البرنامج'],
     ['affairs', 'شئون الطلاب'],
+    ['affairs_manager', 'مدير شؤون الطلاب'],
+    ['vice_dean', 'وكيل الكلية'],
+    ['dean', 'عميد الكلية'],
     ['faculty', 'عضو هيئة التدريس']
   ].filter(([r]) => r !== door);
   return `<!doctype html>

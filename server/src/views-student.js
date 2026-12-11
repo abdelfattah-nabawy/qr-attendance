@@ -38,7 +38,7 @@ function studentLoginPage({ next = '', error = null, academic = '', notice = nul
         <input type="hidden" name="next" value="${esc(next)}">
         <div class="field"><label>الرقم الجامعي</label>
           <input name="academic_number" value="${esc(academic)}" inputmode="numeric" pattern="[0-9]*" maxlength="14" required autofocus placeholder="20230011"></div>
-        <div class="field"><label>الرقم القومي (١٤ رقمًا)</label>
+        <div class="field"><label>الرقم القومي — أو كلمة المرور بعد ما تحطها</label>
           <input name="national_id" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="14" required
             autocomplete="off" placeholder="3xxxxxxxxxxxxx" dir="ltr">
           <span class="hint">نفس الرقم المكتوب في كارت الكلية. مش بنطلبه منك في أي مكان تاني.</span></div>
@@ -46,6 +46,32 @@ function studentLoginPage({ next = '', error = null, academic = '', notice = nul
       </form>
       <div class="auth-alt tiny muted">مش لاقي رقمك في الكشف أو الرقم القومي مرفوض؟ راجع شؤون الطلاب.</div>
       ${config.selfSignup ? `<div class="auth-alt">أول مرة؟ <a href="/signup${nextQ}">إنشاء حساب</a></div>` : ''}`
+  });
+}
+
+/** صفحة كلمة مرور الطالب: أول دخول إجباري، أو تغيير اختياري */
+function studentPasswordPage({ student, required = false, notice = null, error = null }) {
+  return authShell({
+    title: 'كلمة المرور',
+    body: `
+      <h1 style="font-size:20px;margin-bottom:4px">${required ? 'حطّ كلمة مرور خاصة بك' : 'تغيير كلمة المرور'}</h1>
+      <p class="small muted" style="margin-bottom:16px">${required
+    ? 'أول دخول ليك — بدّل الرقم الجامعي بكلمة مرور خاصة بك قبل أي حاجة تانية.'
+    : 'اكتب كلمة المرور الحالية والجديدة.'} ${esc(student.name)} · <span class="num">${esc(student.id)}</span></p>
+      ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
+      ${error ? `<div class="alert alert-err">${icon('alert')}<div>${esc(error)}</div></div>` : ''}
+      <form method="post" action="/me/password" class="stu-form">
+        <div class="field"><label>كلمة المرور الحالية ${required ? '(رقمك الجامعي)' : ''}</label>
+          <input name="current" type="password" required autocomplete="current-password"
+            value="${required ? esc(student.id) : ''}" dir="ltr"></div>
+        <div class="field"><label>كلمة المرور الجديدة</label>
+          <input name="next" type="password" required minlength="8" autocomplete="new-password" dir="ltr">
+          <span class="hint">٨ حروف على الأقل، ومش الرقم الجامعي.</span></div>
+        <div class="field"><label>تأكيد كلمة المرور</label>
+          <input name="confirm" type="password" required minlength="8" autocomplete="new-password" dir="ltr"></div>
+        <button class="btn btn-p btn-lg btn-block" type="submit">${required ? 'حفظ ومتابعة' : 'حفظ'}</button>
+      </form>
+      ${required ? '' : '<div class="auth-alt"><a href="/me">رجوع لحسابي</a></div>'}`
   });
 }
 
@@ -295,4 +321,4 @@ function notificationsPage({ student, rows, unread = 0, notice = null }) {
   });
 }
 
-module.exports = { signupPage, verifyPage, studentLoginPage, mePage, codePage, studentShell, authShell, notificationsPage };
+module.exports = { signupPage, verifyPage, studentLoginPage, studentPasswordPage, mePage, codePage, studentShell, authShell, notificationsPage };

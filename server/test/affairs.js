@@ -28,6 +28,22 @@ function check(name, cond, extra) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** دخول طالب: بيكمّل تغيير كلمة المرور الإجباري (v9) وبيرجّع رد الدخول الأصلي */
+async function studentLogin(c, academic, secret) {
+  const tries = [secret, academic, academic + '-pw1'];
+  let res = null;
+  for (const s of tries) {
+    res = await c('/student/login', { form: { academic_number: academic, national_id: s } });
+    if (res.status !== 401) break;
+  }
+  if (res && res.status === 302 && String(res.location).startsWith('/me/password')) {
+    await c('/me/password', { form: { current: academic, next: academic + '-pw1', confirm: academic + '-pw1' } });
+    await c('/me/password', { form: { current: tries[0], next: academic + '-pw1', confirm: academic + '-pw1' } });
+  }
+  return res;
+}
+
+
 function client() {
   const jar = new Map();
   const req = async function (p, opts = {}) {
@@ -127,7 +143,7 @@ async function main() {
 
   r = await affairs('/login', { form: { username: '123456789', password: '123456789', door: 'affairs' } });
   check('دخول شئون الطلاب', r.status === 302 && r.location === '/affairs', { s: r.status, l: r.location });
-  r = await student('/student/login', { form: { academic_number: '123456789', national_id: '123456789' } });
+  r = await studentLogin(student, '123456789', '123456789');
   check('دخول الطالب التجريبي', r.status === 302, r.status);
 
   const facId = db.prepare("SELECT id FROM users WHERE username = 'fac3'").get().id;

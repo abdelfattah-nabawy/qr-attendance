@@ -23,6 +23,22 @@ function check(name, cond, extra) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** دخول طالب: بيكمّل تغيير كلمة المرور الإجباري (v9) وبيرجّع رد الدخول الأصلي */
+async function studentLogin(c, academic, secret) {
+  const tries = [secret, academic, academic + '-pw1'];
+  let res = null;
+  for (const s of tries) {
+    res = await c('/student/login', { form: { academic_number: academic, national_id: s } });
+    if (res.status !== 401) break;
+  }
+  if (res && res.status === 302 && String(res.location).startsWith('/me/password')) {
+    await c('/me/password', { form: { current: academic, next: academic + '-pw1', confirm: academic + '-pw1' } });
+    await c('/me/password', { form: { current: tries[0], next: academic + '-pw1', confirm: academic + '-pw1' } });
+  }
+  return res;
+}
+
+
 function client() {
   const jar = new Map();
   return async function (p, opts = {}) {
@@ -143,7 +159,7 @@ async function main() {
 
   /* ---------- C) المعذور والمنسحب ---------- */
   console.log('\nC) العذر والمنسحب (W)');
-  r = await student('/student/login', { form: { academic_number: '20235003', national_id: '30101010000013' } });
+  r = await studentLogin(student, '20235003', '30101010000013');
   check('الطالبة دخلت', r.status === 302, r.status);
   const IMG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   r = await student('/me/excuses', { form: { session_id: s3, reason: 'عذر مرضي من المستشفى', image_base64: IMG, image_mime: 'image/png' } });
@@ -309,7 +325,7 @@ async function main() {
   const qr1 = await faculty('/api/session/' + kioskSession2 + '/qr');
   const token1 = JSON.parse(qr1.text).token;
   const stuDev = client();
-  await stuDev('/student/login', { form: { academic_number: '20235001', national_id: '30101010000011' } });
+  await studentLogin(stuDev, '20235001', '30101010000011');
   let hs = await stuDev('/api/handshake', { json: { token: token1, device: 'DEV-V8', fp: 'fp-one' } });
   let ci = await stuDev('/api/checkin', { json: { ticket: hs.text ? JSON.parse(hs.text).ticket : null, device: 'DEV-V8', fp: 'fp-one' } });
   check('أول تسجيل بيربط الجهاز', ci.status === 200 && JSON.parse(ci.text).ok === true, ci.text.slice(0, 120));

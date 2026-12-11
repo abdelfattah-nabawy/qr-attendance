@@ -33,6 +33,22 @@ function check(name, cond, extra) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** دخول طالب: بيكمّل تغيير كلمة المرور الإجباري (v9) وبيرجّع رد الدخول الأصلي */
+async function studentLogin(c, academic, secret) {
+  const tries = [secret, academic, academic + '-pw1'];
+  let res = null;
+  for (const s of tries) {
+    res = await c('/student/login', { form: { academic_number: academic, national_id: s } });
+    if (res.status !== 401) break;
+  }
+  if (res && res.status === 302 && String(res.location).startsWith('/me/password')) {
+    await c('/me/password', { form: { current: academic, next: academic + '-pw1', confirm: academic + '-pw1' } });
+    await c('/me/password', { form: { current: tries[0], next: academic + '-pw1', confirm: academic + '-pw1' } });
+  }
+  return res;
+}
+
+
 function client() {
   const jar = new Map();
   return async function (p, opts = {}) {
@@ -163,7 +179,7 @@ async function main() {
   /* ---------- 2) الأعذار ---------- */
   console.log('\n2) أعذار الغياب');
   const IMG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-  r = await student1('/student/login', { form: { academic_number: '20234002', national_id: '30101010000002' } });
+  r = await studentLogin(student1, '20234002', '30101010000002');
   check('الطالب دخل حسابه', r.status === 302, r.status);
   r = await student1('/me/excuses');
   check('صفحة أعذاري بتفتح وفيها غياباته', r.status === 200 && r.text.includes('باطنة'), r.status);

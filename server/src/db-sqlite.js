@@ -490,6 +490,8 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('sessions', 'kind', "TEXT NOT NULL DEFAULT 'نظري'");
   addColumn('lectures', 'warn1_pct', 'INTEGER');
   addColumn('students', 'bound_device', 'TEXT');
+  addColumn('students', 'password_hash', 'TEXT');
+  addColumn('students', 'must_change_password', 'INTEGER');
   try {
     db.exec(`CREATE TRIGGER IF NOT EXISTS audit_append_only BEFORE DELETE ON audit
       BEGIN SELECT RAISE(ABORT, 'سجل التغييرات للإضافة فقط'); END`);

@@ -106,7 +106,9 @@ function reloadStudent(id) {
   return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
 }
 
-const panelFor = (user) => (!user ? '/' : user.role === 'admin' ? '/admin' : user.role === 'affairs' ? '/affairs' : '/faculty');
+const panelFor = (user) => (!user ? '/' : user.role === 'admin' ? '/admin'
+  : (user.role === 'affairs' || user.role === 'affairs_manager') ? '/affairs'
+  : OVERSIGHT.includes(user.role) ? '/stats' : '/faculty');
 
 function forbidden(req, res, message) {
   if (isApi(req)) return res.status(403).json({ ok: false, reason: 'forbidden', error: message });
@@ -135,6 +137,28 @@ app.use((req, res, next) => {
     return forbidden(req, res, 'شئون الطلاب بيشوفوا الحضور بس — التسجيل والتعديل والحذف لصاحب المحاضرة أو المدير.');
   }
   next();
+});
+
+/**
+ * أدوار الإشراف (وكيل / عميد): قراءة فقط.
+ * أي طلب غير GET/HEAD بيتصدّ عشان محدش يعدّل من حساب إشراف.
+ */
+app.use((req, res, next) => {
+  if (!req.user || !OVERSIGHT.includes(req.user.role)) return next();
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  /* تغيير كلمة المرور والخروج مسموحين لأي حساب */
+  if (req.path === '/password' || req.path === '/logout') return next();
+  return forbidden(req, res, 'حساب الإشراف للعرض فقط — التعديل من حساب شئون الطلاب أو مدير البرنامج.');
+});
+
+/** الطالب: تغيير كلمة المرور إجباري قبل أي صفحة تانية */
+app.use((req, res, next) => {
+  if (!req.student || !req.student.must_change_password) return next();
+  if (req.path === '/me/password' || req.path === '/student/logout' || req.path === '/logout') return next();
+  if (isApi(req)) {
+    return res.status(403).json({ ok: false, reason: 'password_change', error: 'لازم تحطّ كلمة مرور خاصة بك الأول.' });
+  }
+  return res.redirect('/me/password');
 });
 
 /** تغيير كلمة المرور الإجباري عند أول دخول */
@@ -168,7 +192,9 @@ app.get('/', (req, res) => {
   res.send(V.landingPage());
 });
 
-const DOORS = ['admin', 'affairs', 'faculty'];
+const DOORS = ['admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'];
+const OVERSIGHT = ['vice_dean', 'dean'];
+const AFFAIRS_LIKE = ['admin', 'affairs', 'affairs_manager'];
 
 app.get('/login', (req, res) => {
   if (req.user) return res.redirect(panelFor(req.user));
@@ -229,7 +255,7 @@ app.post('/logout', (req, res) => {
 });
 
 /* ---------- تغيير كلمة المرور ---------- */
-app.get('/password', requireRole('admin', 'affairs', 'faculty'), (req, res) => {
+app.get('/password', requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'), (req, res) => {
   res.send(VStaff.passwordPage({
     user: req.user,
     required: !!req.user.must_change_password,
@@ -238,7 +264,7 @@ app.get('/password', requireRole('admin', 'affairs', 'faculty'), (req, res) => {
   }));
 });
 
-app.post('/password', requireRole('admin', 'affairs', 'faculty'), (req, res) => {
+app.post('/password', requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'), (req, res) => {
   const result = U.changeOwnPassword(req.user, req.body.current, req.body.next, req.body.confirm);
   if (!result.ok) return res.redirect('/password?e=' + encodeURIComponent(result.error));
   const fresh = U.byId(req.user.id);
@@ -423,6 +449,8 @@ app.post('/student/login', (req, res) => {
 
   rl.reset('student-login:' + ip);
   setStudentSession(res, result.student);
+  /* أول دخول (أو بعد إعادة تعيين) → كلمة المرور الأول */
+  if (result.student.must_change_password) return res.redirect('/me/password');
   res.redirect(next || '/me');
 });
 
@@ -530,7 +558,9 @@ app.post('/api/code', (req, res) => {
 /* =======================================================================
    شئون الطلاب (مدير + شئون الطلاب)
    ======================================================================= */
-const studentAdmin = requireRole('admin', 'affairs');
+const studentAdmin = requireRole(...AFFAIRS_LIKE);
+/* نفس صفحات شئون الطلاب بس للعرض، ومعاها أدوار الإشراف */
+const oversightView = requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean');
 
 function affairsOverview() {
   const lectures = ATT.lectureList();
@@ -966,7 +996,7 @@ app.post('/admin/demo/delete-all', adminOnly, (req, res) => {
    ======================================================================= */
 
 /* ---------- إحصائيات: المدير كل حاجة، المحاضر مواده، شئون الطلاب الأرقام المجمّعة ---------- */
-app.get('/stats', requireRole('admin', 'affairs', 'faculty'), (req, res) => {
+app.get('/stats', requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'), (req, res) => {
   const data = STATS.overview({ role: req.user.role, userId: req.user.id });
   res.send(VO.statsPage({ user: req.user, data }));
 });
@@ -1119,7 +1149,7 @@ function courseFlash(req, extra = {}) {
   };
 }
 
-app.get('/courses', courseAdmin, (req, res) => {
+app.get('/courses', oversightView, (req, res) => {
   res.send(VC.coursesPage({
     user: req.user,
     rows: C.list(),
@@ -1229,7 +1259,7 @@ async function sendCourseSheet(res, lectureId) {
 }
 
 /* ---------- شئون الطلاب: تقارير كل المواد ---------- */
-app.get('/affairs/reports', studentAdmin, (req, res) => {
+app.get('/affairs/reports', oversightView, (req, res) => {
   res.send(VR.reportsListPage({
     user: req.user, rows: ATT.courseReportList(), base: '/affairs/reports',
     notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
@@ -1957,7 +1987,7 @@ app.get('/affairs/audit', studentAdmin, (req, res) => {
 });
 
 /* ---------- الحرمان والإنذارات ---------- */
-app.get('/affairs/deprived', studentAdmin, (req, res) => {
+app.get('/affairs/deprived', oversightView, (req, res) => {
   const t = REG.thresholds();
   const reports = ATT.lectureList().map((l) => {
     if (!l.roster_count) return { lecture: l, skipped: true };
@@ -2130,7 +2160,7 @@ app.get('/courses/:id/deprived.pdf', teaching, (req, res, next) => {
 });
 
 /* ---------- خطابات الإنذار والحرمان ---------- */
-app.get('/affairs/letters', studentAdmin, (req, res) => {
+app.get('/affairs/letters', oversightView, (req, res) => {
   res.send(V7.affairsLettersPage({
     user: req.user,
     rows: LETTERS.list({ kind: req.query.kind || null, studentId: req.query.student || null }),
@@ -2160,7 +2190,7 @@ app.post('/affairs/students/:id/letter', studentAdmin, (req, res, next) => {
   }).catch(next);
 });
 
-app.get('/affairs/letters/:id.pdf', studentAdmin, (req, res, next) => {
+app.get('/affairs/letters/:id.pdf', oversightView, (req, res, next) => {
   const letter = LETTERS.byId(req.params.id);
   if (!letter) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الخطاب غير موجود.' }));
   const student = db.prepare('SELECT * FROM students WHERE id = ?').get(letter.student_id);
@@ -2186,6 +2216,31 @@ app.post('/affairs/students/:id/device', studentAdmin, (req, res) => {
       encodeURIComponent('اتفكّ ربط الجهاز — الطالب يقدر يسجل من جهاز جديد.'));
   }
   res.redirect('/affairs/' + encodeURIComponent(student.id) + '/edit');
+});
+
+/* ---------- كلمة مرور الطالب ---------- */
+app.get('/me/password', requireStudent, (req, res) => {
+  res.send(VStu.studentPasswordPage({
+    student: req.student,
+    required: !!req.student.must_change_password,
+    notice: req.query.saved === '1' ? 'تم حفظ كلمة المرور.' : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/me/password', requireStudent, (req, res) => {
+  const out = S.setOwnPassword(req.student, req.body.current, req.body.next, req.body.confirm);
+  if (!out.ok) return res.redirect('/me/password?e=' + encodeURIComponent(out.error));
+  res.redirect('/me/password?saved=1');
+});
+
+/* ---------- إعادة تعيين كلمة مرور الطالب (شئون الطلاب / مدير شئون الطلاب) ---------- */
+app.post('/affairs/students/:id/reset-password', studentAdmin, (req, res) => {
+  const student = reloadStudent(req.params.id);
+  if (!student) return res.redirect('/affairs?e=' + encodeURIComponent('الطالب غير موجود.'));
+  S.resetAccount(student.id, req.user);
+  res.redirect('/affairs?notice=' + encodeURIComponent(
+    `تمت إعادة تعيين كلمة مرور ${student.name}: الرقم الجامعي مؤقتًا، وهيتطلب تغييرها عند أول دخول.`));
 });
 
 /* ---------- errors ---------- */

@@ -37,6 +37,22 @@ function check(name, cond, extra) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** دخول طالب: بيكمّل تغيير كلمة المرور الإجباري (v9) وبيرجّع رد الدخول الأصلي */
+async function studentLogin(c, academic, secret) {
+  const tries = [secret, academic, academic + '-pw1'];
+  let res = null;
+  for (const s of tries) {
+    res = await c('/student/login', { form: { academic_number: academic, national_id: s } });
+    if (res.status !== 401) break;
+  }
+  if (res && res.status === 302 && String(res.location).startsWith('/me/password')) {
+    await c('/me/password', { form: { current: academic, next: academic + '-pw1', confirm: academic + '-pw1' } });
+    await c('/me/password', { form: { current: tries[0], next: academic + '-pw1', confirm: academic + '-pw1' } });
+  }
+  return res;
+}
+
+
 function client() {
   const jar = new Map();
   const req = async function (p, opts = {}) {
@@ -457,7 +473,7 @@ async function main() {
      ===================================================================== */
   console.log('\n4) تسجيل الدخول الطويل والضغطة الواحدة');
 
-  r = await student1('/student/login', { form: { academic_number: '20233001', national_id: '30101011234567' } });
+  r = await studentLogin(student1, '20233001', '30101011234567');
   check('الطالبة دخلت', r.status === 302, r.status);
   const studentCookie = r.setCookies.find((c) => c.startsWith('hudoor_student=')) || '';
   const maxAge = Number((/Max-Age=(\d+)/.exec(studentCookie) || [])[1]);
@@ -505,7 +521,7 @@ async function main() {
 
   /* قفل الجهاز لسه شغال: نفس الجهاز مع طالب تاني */
   const deviceCookie = Array.from(student1.jar.entries()).find(([k]) => k === 'hudoor_device');
-  r = await student2('/student/login', { form: { academic_number: '20233002', national_id: '30101011234575' } });
+  r = await studentLogin(student2, '20233002', '30101011234575');
   check('الطالب التاني دخل', r.status === 302, r.status);
   if (deviceCookie) student2.jar.set(deviceCookie[0], deviceCookie[1]);
   const hs2 = await student2('/api/handshake', { json: { token, device: 'DEV-A', fp: 'fp-a' } });

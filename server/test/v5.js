@@ -32,6 +32,22 @@ function check(name, cond, extra) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** دخول طالب: بيكمّل تغيير كلمة المرور الإجباري (v9) وبيرجّع رد الدخول الأصلي */
+async function studentLogin(c, academic, secret) {
+  const tries = [secret, academic, academic + '-pw1'];
+  let res = null;
+  for (const s2 of tries) {
+    res = await c('/student/login', { form: { academic_number: academic, national_id: s2 } });
+    if (res.status !== 401) break;
+  }
+  if (res && res.status === 302 && String(res.location).startsWith('/me/password')) {
+    await c('/me/password', { form: { current: academic, next: academic + '-pw1', confirm: academic + '-pw1' } });
+    await c('/me/password', { form: { current: tries[0], next: academic + '-pw1', confirm: academic + '-pw1' } });
+  }
+  return res;
+}
+
+
 function client() {
   const jar = new Map();
   const req = async function (p, opts = {}) {
@@ -362,7 +378,7 @@ async function main() {
   check('الإشعار فيه عدد الغياب', notifs.every((n) => Number(n.absence_count) === 3), notifs.map((n) => n.absence_count));
   check('الإيميل ما اتبعتش (مقفول)', notifs.every((n) => n.email_status == null), notifs.map((n) => n.email_status));
 
-  r = await student2('/student/login', { form: { academic_number: '20232002', national_id: '30101011234575' } });
+  r = await studentLogin(student2, '20232002', '30101011234575');
   check('الطالب يدخل حسابه', r.status === 302, r.status);
 
   r = await student2('/me/notifications');
@@ -381,7 +397,7 @@ async function main() {
   const after = db.prepare('SELECT read_at FROM notifications WHERE id = ?').get(nid);
   check('واتسجل إنه مقروء', !!after.read_at, after);
 
-  r = await student1('/student/login', { form: { academic_number: '20232001', national_id: '30101011234567' } });
+  r = await studentLogin(student1, '20232001', '30101011234567');
   check('الطالبة التانية تدخل', r.status === 302, r.status);
   r = await student1('/me/notifications');
   check('سلمى مفيش عندها إشعارات', r.text.includes('مفيش إشعارات'), r.text.slice(0, 200));

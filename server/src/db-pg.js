@@ -42,6 +42,8 @@ try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn1_pct INTEGE
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn2_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS deprive_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS bound_device TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS password_hash TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS must_change_password INTEGER').run(); } catch (e) { /* موجود */ }
 try {
   db.prepare(`CREATE OR REPLACE FUNCTION audit_append_only() RETURNS trigger AS $$
     BEGIN RAISE EXCEPTION 'audit is append-only'; END; $$ LANGUAGE plpgsql`).run();

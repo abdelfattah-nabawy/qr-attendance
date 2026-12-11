@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const { db } = require('./db');
 const audit = require('./audit');
+const { hashPassword, verifyPassword } = require('./auth');
 
 const nowIso = () => new Date().toISOString();
 
@@ -337,6 +338,42 @@ function updateProfile(id, patch, actor) {
 }
 
 /* ---------- تسجيل دخول الطالب: الرقم الجامعي + الرقم القومي ---------- */
+/**
+ * كلمة المرور الخاصة بالطالب: أول دخول بيبقى بالرقم القومي، وبعدها الحساب بيتطلب
+ * إنه يحطّ كلمة مرور بدل الرقم الجامعي. لو نسيها، شئون الطلاب بترجّعه للرقم الجامعي
+ * والتغيير بيتطلب تاني.
+ */
+function setOwnPassword(student, current, next, confirm) {
+  const fresh = db.prepare('SELECT * FROM students WHERE id = ?').get(String(student && student.id));
+  if (!fresh) return { ok: false, error: 'الحساب غير موجود.' };
+  const cur = String(current || '');
+  const okCurrent = fresh.password_hash
+    ? verifyPassword(cur, fresh.password_hash)
+    : (digitsOnly(cur) === digitsOnly(fresh.id) || cur === String(fresh.id));
+  if (!okCurrent) return { ok: false, error: 'كلمة المرور الحالية غير صحيحة.' };
+  const pass = String(next || '');
+  if (pass.length < 8) return { ok: false, error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' };
+  if (confirm !== undefined && pass !== String(confirm || '')) return { ok: false, error: 'كلمة المرور وتأكيدها مش متطابقين.' };
+  if (digitsOnly(pass) === digitsOnly(fresh.id)) return { ok: false, error: 'لازم تختار كلمة مرور مختلفة عن الرقم الجامعي.' };
+  db.prepare('UPDATE students SET password_hash = ?, must_change_password = 0 WHERE id = ?')
+    .run(hashPassword(pass), fresh.id);
+  audit.log(db, { username: fresh.id, role: 'student' }, 'student.password.change', '');
+  return { ok: true };
+}
+
+/** بيتحقق من كلمة مرور الطالب أو (لو لسه مفيش كلمة مرور) من الرقم القومي */
+function checkSecret(student, secret) {
+  const typed = String(secret || '');
+  if (student.password_hash) return verifyPassword(typed, student.password_hash);
+  const cand = nidCanonical(typed);
+  const digits = digitsOnly(cand);
+  const stored = [student.national_id_hash, student.national_id_hash_alt].filter(Boolean).map((h) => Buffer.from(h));
+  return [cand, digits].filter(Boolean).some((c) => {
+    const given = Buffer.from(nidHash(c));
+    return stored.some((exp) => exp.length === given.length && crypto.timingSafeEqual(exp, given));
+  });
+}
+
 function login(academicRaw, nationalIdRaw) {
   const academic = digitsOnly(academicRaw);
   const typed = nidCanonical(nationalIdRaw);
@@ -351,16 +388,8 @@ function login(academicRaw, nationalIdRaw) {
     return { ok: false, reason: 'locked', minutesLeft };
   }
 
-  // نقبل القيمة زي ما هي، أو أرقامها فقط لو كتبها بدون الحروف الأولية
-  const candidates = [typed];
-  const digits = digitsOnly(typed);
-  if (digits && digits !== typed) candidates.push(digits);
-
-  const stored = [student.national_id_hash, student.national_id_hash_alt].filter(Boolean).map((h) => Buffer.from(h));
-  const match = candidates.some((cand) => {
-    const given = Buffer.from(nidHash(cand));
-    return stored.some((exp) => exp.length === given.length && crypto.timingSafeEqual(exp, given));
-  });
+  // كلمة المرور لو الطالب حطّها، وإلا الرقم القومي (أول دخول)
+  const match = checkSecret(student, nationalIdRaw);
 
   if (!match) {
     const failed = (student.failed_logins || 0) + 1;
@@ -374,8 +403,13 @@ function login(academicRaw, nationalIdRaw) {
   if (student.status === 'blocked') return { ok: false, reason: 'blocked' };
   if (student.status !== 'active') return { ok: false, reason: student.status };
 
-  db.prepare('UPDATE students SET failed_logins = 0, locked_until = NULL, last_login_at = ? WHERE id = ?').run(nowIso(), student.id);
-  audit.log(db, { username: student.id, role: 'student' }, 'student.login', '');
+  /* لسه مفيش كلمة مرور خاصة → نطلبها قبل أي حاجة تانية */
+  const mustChange = !student.password_hash
+    || Number(student.must_change_password) === 1
+    || (student.password_hash ? verifyPassword(String(student.id), student.password_hash) : false);
+  db.prepare(`UPDATE students SET failed_logins = 0, locked_until = NULL, last_login_at = ?,
+      must_change_password = ? WHERE id = ?`).run(nowIso(), mustChange ? 1 : 0, student.id);
+  audit.log(db, { username: student.id, role: 'student' }, 'student.login', mustChange ? 'first-login' : '');
   return { ok: true, student: db.prepare('SELECT * FROM students WHERE id = ?').get(student.id) };
 }
 
@@ -398,8 +432,11 @@ function setStatus(studentId, status, actor, note) {
 
 /** إعادة تعيين الحساب: يلغي كل جلسات الطالب المفتوحة ويفكّ أي قفل، بدون حذف حضوره */
 function resetAccount(studentId, actor) {
-  db.prepare('UPDATE students SET token_version = token_version + 1, failed_logins = 0, locked_until = NULL WHERE id = ?')
-    .run(studentId);
+  const row = db.prepare('SELECT id FROM students WHERE id = ?').get(String(studentId));
+  const fresh = row ? db.prepare('SELECT * FROM students WHERE id = ?').get(row.id) : null;
+  db.prepare(`UPDATE students SET token_version = token_version + 1, failed_logins = 0, locked_until = NULL,
+      password_hash = ?, must_change_password = 1 WHERE id = ?`)
+    .run(fresh ? hashPassword(String(fresh.id)) : null, studentId);
   audit.log(db, actor, 'student.reset', studentId);
 }
 
@@ -612,7 +649,7 @@ function releaseAllLocks(actor) {
 }
 
 module.exports = {
-  digitsOnly, validateNationalId, nidHash, nationalIdFields, maskNationalId,
+  digitsOnly, validateNationalId, nidHash, nationalIdFields, maskNationalId, setOwnPassword, checkSecret,
   readTable, extractRoster, parseCsv, importRoster, updateStudent,
   attachEnrollment, courseRoster, enrollmentCount, listConflicts, resolveConflict,
   login, setStatus, resetAccount, updateProfile,
