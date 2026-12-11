@@ -14,7 +14,6 @@
  * ومنع تكرار نفس الرقم، ولا يمكن استرجاع الرقم منها.
  */
 const crypto = require('crypto');
-const XLSX = require('xlsx');
 const config = require('./config');
 const { db } = require('./db');
 const audit = require('./audit');
@@ -25,21 +24,8 @@ const nowIso = () => new Date().toISOString();
 const actorName = (a) => (a && typeof a === 'object' ? (a.username || a.name || null) : (a || null));
 
 /* ---------- الرقم القومي ---------- */
-function digitsOnly(v) {
-  return String(v == null ? '' : v).replace(/[^\d]/g, '');
-}
-
-/** الشكل القياسي للرقم القومي: كما هو في الكشف (بدون مسافات، حروف كبيرة) — ممكن يحتوي حروف زي P08544745 */
-function nidCanonical(raw) {
-  return String(raw == null ? '' : raw).replace(/\s+/g, '').replace(/[\u200c-\u200f]/g, '').toUpperCase().slice(0, 20);
-}
-
-/** رقم قومي كما هو في الكشف: أي قيمة غير فاضية (بعض الكشوف فيها أرقام ناقصة أو بأحرف) */
-function normalizeNationalId(raw) {
-  const value = nidCanonical(raw);
-  const digits = digitsOnly(value);
-  return { ok: value.length > 0, value: value || null, length: digits.length, standard: digits.length === 14 };
-}
+// التنظيف والتطبيع في roster-parse.js عشان الاختبارات تشتغل من غير قاعدة بيانات
+const { digitsOnly, nidCanonical, normalizeNationalId } = require('./roster-parse');
 
 function validateNationalId(raw) {
   const id = digitsOnly(raw);
@@ -84,129 +70,10 @@ function maskNationalId(row) {
   return '—';
 }
 
-/* ---------- كشف الكلية: قراءة CSV / Excel ---------- */
-function parseCsv(text) {
-  const clean = String(text || '').replace(/^\ufeff/, '');
-  const firstLine = clean.split(/\r?\n/)[0] || '';
-  const delimiter = (firstLine.match(/;/g) || []).length > (firstLine.match(/,/g) || []).length ? ';' : ',';
-  const rows = [];
-  let row = [], cell = '', quoted = false;
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    if (quoted) {
-      if (ch === '"') {
-        if (clean[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
-      } else cell += ch;
-      continue;
-    }
-    if (ch === '"') { quoted = true; continue; }
-    if (ch === delimiter) { row.push(cell); cell = ''; continue; }
-    if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; continue; }
-    if (ch === '\r') continue;
-    cell += ch;
-  }
-  if (cell.length || row.length) { row.push(cell); rows.push(row); }
-  return rows;
-}
-
-function readTable(buffer, filename) {
-  const name = String(filename || '').toLowerCase();
-  if (/\.(xlsx|xls|xlsm)$/.test(name)) {
-    const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
-    const sheet = wb.Sheets[wb.SheetNames[0]];
-    if (!sheet) return [];
-    return XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' })
-      .map((r) => r.map((c) => String(c == null ? '' : c)));
-  }
-  return parseCsv(buffer.toString('utf8'));
-}
-
-const HEADER_MAP = {
-  name: ['name', 'student name', 'full name', 'fullname', 'الاسم', 'اسم', 'اسم الطالب', 'الاسم بالكامل', 'اسم الطالب بالكامل'],
-  group: ['group', 'group_name', 'group name', 'section', 'level', 'الفرقة', 'فرقة', 'المجموعة', 'مجموعة', 'الفرقة/المجموعة', 'الصف', 'المستوى', 'المستوي'],
-  academic: ['id', 'academic', 'academic number', 'academic_number', 'academic id', 'student id', 'student_id', 'code', 'الرقم الجامعي', 'رقم الجلوس', 'رقم الطالب', 'كود الطالب'],
-  national: ['national id', 'national_id', 'national', 'nid', 'national id number', 'الرقم القومي', 'الرقم القومى', 'رقم قومي'],
-  mobile: ['mobile', 'phone', 'phone number', 'mobile number', 'mobile_number', 'الموبايل', 'رقم الموبايل', 'الهاتف', 'رقم الهاتف', 'تليفون', 'رقم التليفون']
-};
-
-function normalizeHeader(v) {
-  return String(v || '').trim().toLowerCase().replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي')
-    .replace(/[ـ]/g, '').replace(/[\s_\-]+/g, ' ').trim();
-}
-
-function detectColumns(headerRow) {
-  const cols = {};
-  headerRow.forEach((cell, i) => {
-    const h = normalizeHeader(cell);
-    for (const [key, aliases] of Object.entries(HEADER_MAP)) {
-      if (cols[key] !== undefined) continue;
-      if (aliases.some((a) => normalizeHeader(a) === h)) cols[key] = i;
-    }
-  });
-  return cols;
-}
-
-/**
- * يحوّل الجدول إلى صفوف مفهومة.
- * - errors: صفوف لا يمكن استيرادها أصلًا (اسم/رقم جامعي ناقص)
- * - duplicates: رقم جامعي مكرر داخل نفس الملف
- * - review: صفوف تُستورد لكن رقمها القومي غير صالح → الحساب ينتظر تصحيح الإدارة
- */
-function extractRoster(table) {
-  const out = { rows: [], errors: [], duplicates: [], review: [], nonStandard: 0, emptyId: 0, usedHeader: false };
-  if (!Array.isArray(table) || !table.length) {
-    out.errors.push({ row: 0, message: 'الملف فاضي.' });
-    return out;
-  }
-  const cols = detectColumns(table[0]);
-  out.usedHeader = Object.keys(cols).length >= 2;
-  const map = out.usedHeader ? cols : { name: 0, group: 1, academic: 2, national: 3, mobile: 4 };
-  const start = out.usedHeader ? 1 : 0;
-  const byAcademic = new Map();
-
-  for (let i = start; i < table.length; i++) {
-    const raw = table[i] || [];
-    const rowNo = i + 1;
-    if (!raw.some((c) => String(c).trim() !== '')) continue;
-
-    const name = String(raw[map.name] == null ? '' : raw[map.name]).replace(/\s+/g, ' ').trim().slice(0, 80);
-    const group = map.group === undefined ? '' : String(raw[map.group] == null ? '' : raw[map.group]).replace(/\s+/g, ' ').trim().slice(0, 60);
-    const academic = digitsOnly(raw[map.academic]).slice(0, 14);
-    const mobile = map.mobile === undefined ? '' : digitsOnly(raw[map.mobile]).slice(0, 15);
-    const nid = normalizeNationalId(map.national === undefined ? '' : raw[map.national]);
-
-    if (!name || name.length < 5) { out.errors.push({ row: rowNo, message: 'الاسم ناقص أو قصير.', raw: raw.join(' | ') }); continue; }
-    if (!/^\d{4,14}$/.test(academic)) { out.errors.push({ row: rowNo, message: 'الرقم الجامعي غير صحيح.', raw: raw.join(' | ') }); continue; }
-
-    if (!nid.ok) {
-      out.emptyId++;
-      out.review.push({ row: rowNo, message: 'الرقم القومي فاضي في الكشف — الحساب هيتعمل بدون دخول لحد ما تكتبه.', raw: `${name} — ${academic}` });
-    } else if (!nid.standard) {
-      out.nonStandard++;
-    }
-
-    const row = {
-      row: rowNo, name, group: group || null, academic, mobile: mobile || null,
-      nationalId: nid.value, nationalIdLength: nid.length
-    };
-
-    const kept = byAcademic.get(academic);
-    if (kept) {
-      // نفس الرقم الجامعي مرتين: ندمج بدل ما نعمل حسابين — ونفضّل الصف اللي فيه رقم قومي
-      out.duplicates.push({ row: rowNo, message: `الرقم الجامعي مكرر في الملف (السطر ${kept.row}) — تم الدمج.`, raw: name });
-      if (!kept.nationalId && row.nationalId) {
-        kept.nationalId = row.nationalId;
-        kept.nationalIdLength = row.nationalIdLength;
-      }
-      if (row.mobile && !kept.mobile) kept.mobile = row.mobile;
-      if (row.group && !kept.group) kept.group = row.group;
-      continue;
-    }
-    byAcademic.set(academic, row);
-    out.rows.push(row);
-  }
-  return out;
-}
+/* ---------- كشف الكلية: قراءة CSV / Excel / لصق من بوابة الجامعة ---------- */
+// كل قواعد القراءة (سطور العنوان، العناوين العربية/الإنجليزية، NBSP، اللصق من غير عناوين)
+// في roster-parse.js — بيستخدمه السيرفر هنا وبيختبره test/roster-import.js لوحده.
+const { readTable, extractRoster, parseCsv } = require('./roster-parse');
 
 /**
  * إنشاء/تحديث الحسابات من الكشف. آمن للتكرار: تشغيله مرتين لا يضاعف شيئًا ولا يمسح الحضور.
@@ -722,7 +589,7 @@ function releaseAllLocks(actor) {
 
 module.exports = {
   digitsOnly, validateNationalId, nidHash, nationalIdFields, maskNationalId,
-  readTable, extractRoster, importRoster, updateStudent,
+  readTable, extractRoster, parseCsv, importRoster, updateStudent,
   attachEnrollment, courseRoster, enrollmentCount, listConflicts, resolveConflict,
   login, setStatus, resetAccount, updateProfile,
   activeLock, setDeviceLock, openLocks, releaseLock, releaseAllLocks,

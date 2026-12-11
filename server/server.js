@@ -606,12 +606,21 @@ function doRosterImport(req, res, lectureId) {
     return rosterFeedback(req, res, lectureId, { notice: `الكشف فيه ${extracted.rows.length} صف — الحد ${ROSTER_MAX_ROWS}. قسّمه على ملفات.` });
   }
   if (!extracted.rows.length) {
-    return rosterFeedback(req, res, lectureId, { summary: { added: 0, updated: 0, unchanged: 0, errors: extracted.errors } });
+    return rosterFeedback(req, res, lectureId, {
+      summary: {
+        added: 0, updated: 0, unchanged: 0, total: 0,
+        errors: extracted.errors, duplicates: extracted.duplicates || [],
+        review: extracted.review || [], skippedLines: extracted.skippedLines || 0
+      }
+    });
   }
 
   const summary = S.importRoster(extracted.rows, req.user, { fileName: filename, lectureId });
   summary.errors = extracted.errors.concat(summary.errors);
   summary.duplicates = extracted.duplicates;
+  // صفوف اتستوردت بس محتاجة مراجعة (اسم قصير/فاضي، رقم قومي ناقص) + سطور عنوان اتخطّت
+  summary.review = extracted.review;
+  summary.skippedLines = extracted.skippedLines;
   rosterFeedback(req, res, lectureId, { summary });
 }
 
