@@ -39,9 +39,9 @@ function studentLoginPage({ next = '', error = null, academic = '', notice = nul
         <div class="field"><label>الرقم الجامعي</label>
           <input name="academic_number" value="${esc(academic)}" inputmode="numeric" pattern="[0-9]*" maxlength="14" required autofocus placeholder="20230011"></div>
         <div class="field"><label>الرقم القومي — أو كلمة المرور بعد ما تحطها</label>
-          <input name="national_id" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="14" required
+          <input name="national_id" type="password" maxlength="20" required
             autocomplete="off" placeholder="3xxxxxxxxxxxxx" dir="ltr">
-          <span class="hint">نفس الرقم المكتوب في كارت الكلية. مش بنطلبه منك في أي مكان تاني.</span></div>
+          <span class="hint">نفس الرقم المكتوب في كارت الكلية (١٤ رقم كامل، مش آخر ٤ أرقام). مش بنطلبه منك في أي مكان تاني.</span></div>
         <button class="btn btn-p btn-lg btn-block" type="submit">دخول</button>
       </form>
       <div class="auth-alt tiny muted">مش لاقي رقمك في الكشف أو الرقم القومي مرفوض؟ راجع شؤون الطلاب.</div>
@@ -61,7 +61,7 @@ function studentPasswordPage({ student, required = false, notice = null, error =
       ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
       ${error ? `<div class="alert alert-err">${icon('alert')}<div>${esc(error)}</div></div>` : ''}
       <form method="post" action="/me/password" class="stu-form">
-        <div class="field"><label>كلمة المرور الحالية ${required ? '(رقمك الجامعي)' : ''}</label>
+        <div class="field"><label>كلمة المرور الحالية ${required ? '(الرقم القومي اللي دخلت بيه أو رقمك الجامعي)' : ''}</label>
           <input name="current" type="password" required autocomplete="current-password"
             value="${required ? esc(student.id) : ''}" dir="ltr"></div>
         <div class="field"><label>كلمة المرور الجديدة</label>

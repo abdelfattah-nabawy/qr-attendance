@@ -347,9 +347,10 @@ function setOwnPassword(student, current, next, confirm) {
   const fresh = db.prepare('SELECT * FROM students WHERE id = ?').get(String(student && student.id));
   if (!fresh) return { ok: false, error: 'الحساب غير موجود.' };
   const cur = String(current || '');
+  /* أول دخول: «الحالية» ممكن تكون الرقم القومي (اللي دخل بيه) أو الرقم الجامعي */
   const okCurrent = fresh.password_hash
     ? verifyPassword(cur, fresh.password_hash)
-    : (digitsOnly(cur) === digitsOnly(fresh.id) || cur === String(fresh.id));
+    : (digitsOnly(cur) === digitsOnly(fresh.id) || cur === String(fresh.id) || checkSecret(fresh, cur));
   if (!okCurrent) return { ok: false, error: 'كلمة المرور الحالية غير صحيحة.' };
   const pass = String(next || '');
   if (pass.length < 8) return { ok: false, error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' };

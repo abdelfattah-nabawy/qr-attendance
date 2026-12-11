@@ -12,6 +12,7 @@ const PORT = Number(process.env.TEST_PORT_V9 || 4691);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DB = path.join(os.tmpdir(), `hudoor-v9-${Date.now()}.db`);
 process.env.DATABASE_PATH = DB;
+process.env.APP_SECRET = 'v9-secret-v9-secret-v9-secret-0123456789';
 const ADMIN_PASS = 'admin-v9-test-123';
 const SECRET = 'v9-secret-v9-secret-v9-secret-0123456789';
 
@@ -170,6 +171,21 @@ async function main() {
   const stuNid = client();
   r = await stuNid('/student/login', { form: { academic_number: '20236001', national_id: '30101010000031' } });
   check('الرقم القومي مابقاش يدخل بعد ما حط كلمة مرور', r.status === 401, r.status);
+
+  /* طالب برقم قومي فيه حروف: لازم يدخل ويحطّ كلمة مرور */
+  const wdb9 = pg.pgEnabled ? db : new (require('better-sqlite3'))(DB);
+  const S9 = require('../src/students');
+  const f9 = S9.nationalIdFields('P08544745');
+  wdb9.prepare(`INSERT INTO students (id, name, status, active, source, national_id_hash, national_id_hash_alt, national_id_tail)
+    VALUES ('20236009', 'طالب حروف', 'active', 1, 'roster', ?, ?, ?)`)
+    .run(f9.national_id_hash, f9.national_id_hash_alt, f9.national_id_tail);
+  const stuLetter = client();
+  r = await stuLetter('/student/login', { form: { academic_number: '20236009', national_id: 'P08544745' } });
+  check('رقم قومي فيه حروف بيدخل', r.status === 302 && r.location === '/me/password', r.location);
+  r = await stuLetter('/me/password', { form: { current: 'P08544745', next: 'letters-pass-1', confirm: 'letters-pass-1' } });
+  check('وبيحطّ كلمة مرور والرقم القومي هو «الحالية»', r.status === 302 && String(r.location).includes('saved=1'), r.location);
+  r = await stuLetter('/me');
+  check('وبيوصل صفحته', r.status === 200, r.status);
 
   /* إعادة تعيين من مدير شئون الطلاب */
   r = await am('/affairs/students/20236001/reset-password', { form: {} });
