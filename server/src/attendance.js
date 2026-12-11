@@ -12,6 +12,8 @@
  */
 const { db } = require('./db');
 const audit = require('./audit');
+const regulation = require('./regulation');
+const excuses = require('./excuses');
 
 const THRESHOLD_KEY = 'absence.threshold';
 const DEFAULT_THRESHOLD = 3;
@@ -251,10 +253,22 @@ function courseReport(lectureId) {
   });
 
   const total = closed.length;
+  /* الأعذار المقبولة: الجلسة بتتشال من حساب الطالب (مش غياب ولا حضور) */
+  const excusedBy = new Map();
+  excuses.approvedSessions(null, lecture.id).forEach((r) => {
+    if (!excusedBy.has(r.student_id)) excusedBy.set(r.student_id, new Set());
+    excusedBy.get(r.student_id).add(r.session_id);
+  });
+
   const students = enrolled.map((s) => {
     const present = Math.min(total, presentBy.get(s.id) || 0);
-    const absent = Math.max(0, total - present);
-    const missed = closed.filter((c) => !(presentIn.get(s.id) || new Set()).has(c.id)).map((c) => c.opened_at);
+    const mine = presentIn.get(s.id) || new Set();
+    const excused = closed.filter((c) => (excusedBy.get(s.id) || new Set()).has(c.id));
+    const excusedIds = new Set(excused.map((c) => c.id));
+    const counted = Math.max(0, total - excusedIds.size);
+    const absent = Math.max(0, counted - present);
+    const missed = closed.filter((c) => !mine.has(c.id) && !excusedIds.has(c.id)).map((c) => c.opened_at);
+    const st = regulation.statusFor({ present, absent, counted });
     return {
       id: s.id,
       name: s.name,
@@ -262,13 +276,22 @@ function courseReport(lectureId) {
       present,
       absent,
       total,
+      counted,
+      excused: excusedIds.size,
       pct: total ? Math.round((present / total) * 100) : 0,
+      absencePct: st.absencePct,
+      status: st.status,
+      statusLabel: st.label,
+      statusBadge: st.badge,
       atLimit: absent >= limit,
-      absenceDates: missed
+      absenceDates: missed,
+      excusedDates: excused.map((c) => c.opened_at)
     };
   });
 
   const atLimit = students.filter((s) => s.atLimit).sort((a, b) => b.absent - a.absent || a.name.localeCompare(b.name, 'ar'));
+  const deprived = students.filter((s) => s.status === 'deprived');
+  const warned = students.filter((s) => s.status === 'warning');
   const avgPct = students.length
     ? Math.round(students.reduce((n, s) => n + s.pct, 0) / students.length)
     : 0;
@@ -280,7 +303,13 @@ function courseReport(lectureId) {
     sessions: { closed: total, open: openCount, list: closed },
     students,
     atLimit,
-    summary: { avgPct, maxAbsent, atLimitCount: atLimit.length }
+    deprived,
+    warned,
+    thresholds: regulation.thresholds(),
+    summary: {
+      avgPct, maxAbsent, atLimitCount: atLimit.length,
+      deprivedCount: deprived.length, warnedCount: warned.length
+    }
   };
 }
 
@@ -368,6 +397,7 @@ function sessionsCsvRows(rows) {
 }
 
 module.exports = {
+  regulation,
   threshold, setThreshold, MIN_THRESHOLD, MAX_THRESHOLD, DEFAULT_THRESHOLD,
   lectureList, getLecture, sessionRoster, sessionsOverview, overviewStats, sessionDetail,
   report, absenceRows, issueWarning, unissueWarning,

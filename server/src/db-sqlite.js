@@ -428,6 +428,32 @@ function upgradeUsersTable() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_nid ON students(national_id_hash)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_status ON students(status)');
 
+/* ---------- v7: الأقسام + الأعذار ---------- */
+db.exec(`
+CREATE TABLE IF NOT EXISTS departments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS excuses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  lecture_id INTEGER,
+  reason TEXT NOT NULL,
+  image_b64 TEXT,
+  image_mime TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  submitted_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  reviewed_by TEXT,
+  review_note TEXT,
+  UNIQUE (student_id, session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_excuses_status ON excuses(status, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_at DESC);
+`);
+
   /* v5: جدول المحاضرات الأسبوعية + إشعارات الطلاب */
   addColumn('sessions', 'timetable_slot_id', 'INTEGER');
   addColumn('sessions', 'auto_opened', 'INTEGER NOT NULL DEFAULT 0');
@@ -435,6 +461,8 @@ function upgradeUsersTable() {
 
   /* v6.1: مستوى المادة + ربط الدكاترة القدامى (owner_user_id) بجدول الربط */
   addColumn('lectures', 'level', 'TEXT');
+  addColumn('lectures', 'department', 'TEXT');
+  addColumn('students', 'level', 'INTEGER');
 
   /* حد إنذار الغياب: ٣ افتراضيًا، وبيتغيّر من لوحة شئون الطلاب */
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('absence.threshold', '3')").run();
