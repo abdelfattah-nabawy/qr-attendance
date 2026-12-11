@@ -108,7 +108,7 @@ function reloadStudent(id) {
 
 const panelFor = (user) => (!user ? '/' : user.role === 'admin' ? '/admin'
   : (user.role === 'affairs' || user.role === 'affairs_manager') ? '/affairs'
-  : OVERSIGHT.includes(user.role) ? '/stats'
+  : OVERSIGHT.includes(user.role) ? '/admin'
   : user.role === 'dept_coordinator' ? '/dept' : '/faculty');
 
 function forbidden(req, res, message) {
@@ -121,6 +121,8 @@ function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return requireAuth(req, res, next);
     if (roles.includes(req.user.role)) return next();
+    /* العميد والوكيل ليهم نفس صلاحيات مدير البرنامج */
+    if ((req.user.role === 'dean' || req.user.role === 'vice_dean') && roles.includes('admin')) return next();
     return forbidden(req, res, 'العملية دي مش متاحة لنوع حسابك (' + (V.roleLabel(req.user.role) || req.user.role) + ').');
   };
 }
@@ -138,18 +140,6 @@ app.use((req, res, next) => {
     return forbidden(req, res, 'شئون الطلاب بيشوفوا الحضور بس — التسجيل والتعديل والحذف لصاحب المحاضرة أو المدير.');
   }
   next();
-});
-
-/**
- * أدوار الإشراف (وكيل / عميد): قراءة فقط.
- * أي طلب غير GET/HEAD بيتصدّ عشان محدش يعدّل من حساب إشراف.
- */
-app.use((req, res, next) => {
-  if (!req.user || !OVERSIGHT.includes(req.user.role)) return next();
-  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
-  /* تغيير كلمة المرور والخروج مسموحين لأي حساب */
-  if (req.path === '/password' || req.path === '/logout') return next();
-  return forbidden(req, res, 'حساب الإشراف للعرض فقط — التعديل من حساب شئون الطلاب أو مدير البرنامج.');
 });
 
 /** الطالب: تغيير كلمة المرور إجباري قبل أي صفحة تانية */
@@ -222,10 +212,17 @@ app.post('/login', (req, res) => {
   if (door) {
     const check = U.authenticate(username, password, door);
     if (check.ok) user = check.user;
-    /* منسق القسم بيدخل من بوابة هيئة التدريس */
-    else if (door === 'faculty') {
-      const alt = U.authenticate(username, password, 'dept_coordinator');
-      if (alt.ok) user = alt.user;
+    /* البوابات أربعة بس: كل بوابة بتقبل الأدوار اللي تحتها */
+    else {
+      const alt = {
+        admin: ['dean', 'vice_dean'],
+        affairs: ['affairs_manager'],
+        faculty: ['dept_coordinator']
+      }[door] || [];
+      for (const r of alt) {
+        const a = U.authenticate(username, password, r);
+        if (a.ok) { user = a.user; break; }
+      }
     }
   } else {
     // بوابة غير محددة (رابط قديم): نجرب الأدوار بالترتيب

@@ -295,7 +295,10 @@ async function main() {
   r = await faculty2('/login', { form: { username: 'doc6b', password: 'doc6b-pass-1', door: 'faculty' } });
   check('دخول عضو هيئة تدريس تاني', r.status === 302, r.status);
   await faculty2('/password', { form: { current: 'doc6b-pass-1', next: 'doc6b-pass-2', confirm: 'doc6b-pass-2' } });
-  r = await affairs('/login', { form: { username: '123456789', password: '123456789', door: 'affairs' } });
+  /* حساب شئون الطلاب بقى بيتعمل صراحةً — الحسابات التجريبية اتقاعدت (v10) */
+  await admin('/admin/users', { form: { name: 'أ. شئون ٦', username: 'aff6', role: 'affairs', password: 'aff6-pass-1' } });
+  r = await affairs('/login', { form: { username: 'aff6', password: 'aff6-pass-1', door: 'affairs' } });
+  await affairs('/password', { form: { current: 'aff6-pass-1', next: 'aff6-pass-2', confirm: 'aff6-pass-2' } });
   check('دخول شئون الطلاب', r.status === 302, r.status);
 
   const docId = db.prepare("SELECT id FROM users WHERE username = 'doc6'").get().id;

@@ -83,20 +83,24 @@ function navFor(user) {
       ['/stats', 'stats', 'الإحصائيات']
     ];
   }
+  if (user.role === 'vice_dean' || user.role === 'dean') {
+    return [
+      ['/admin', 'dashboard', 'لوحة التحكم'],
+      ['/sessions', 'sessions', 'الجلسات'],
+      ['/courses', 'courses', 'المواد'],
+      ['/affairs', 'affairs', 'شئون الطلاب'],
+      ['/admin/users', 'users', 'حسابات الموظفين'],
+      ['/admin/doctors', 'doctors', 'الدكاترة'],
+      ['/admin/staff/import', 'import', 'استيراد حسابات'],
+      ['/timetable', 'timetable', 'الجدول'],
+      ['/stats', 'stats', 'الإحصائيات'],
+      ['/admin/system', 'system', 'النظام']
+    ];
+  }
   if (user.role === 'dept_coordinator') {
     return [
       ['/dept', 'dept', 'قسمي'],
       ['/dept/doctors/new', 'deptNew', 'دكتور جديد'],
-      ['/password', 'password', 'كلمة المرور']
-    ];
-  }
-  if (user.role === 'vice_dean' || user.role === 'dean') {
-    return [
-      ['/stats', 'stats', 'الإحصائيات'],
-      ['/affairs/deprived', 'deprived', 'الحرمان'],
-      ['/affairs/reports', 'reports', 'التقارير'],
-      ['/affairs/letters', 'letters', 'الخطابات'],
-      ['/courses', 'courses', 'المواد'],
       ['/password', 'password', 'كلمة المرور']
     ];
   }
@@ -198,9 +202,6 @@ function landingPage() {
 const DOOR_META = {
   admin: { title: 'دخول مدير البرنامج', sub: 'إدارة النظام والحسابات والجلسات.', icon: 'lock' },
   affairs: { title: 'دخول شئون الطلاب', sub: 'كشوف المواد، بيانات الطلاب، ومتابعة الحضور والإنذارات.', icon: 'users' },
-  affairs_manager: { title: 'دخول مدير شؤون الطلاب', sub: 'كل أعمال شئون الطلاب وإعادة تعيين كلمات المرور.', icon: 'users' },
-  vice_dean: { title: 'دخول وكيل الكلية', sub: 'عرض التقارير والكشوف والخطابات — قراءة فقط.', icon: 'eye' },
-  dean: { title: 'دخول عميد الكلية', sub: 'عرض التقارير والكشوف والخطابات — قراءة فقط.', icon: 'eye' },
   faculty: { title: 'دخول عضو هيئة التدريس', sub: 'جلساتك وموادك وحضور طلابك.', icon: 'book' }
 };
 
@@ -209,9 +210,6 @@ function loginPage({ door = null, error = null, next = '/' }) {
   const others = [
     ['admin', 'مدير البرنامج'],
     ['affairs', 'شئون الطلاب'],
-    ['affairs_manager', 'مدير شؤون الطلاب'],
-    ['vice_dean', 'وكيل الكلية'],
-    ['dean', 'عميد الكلية'],
     ['faculty', 'عضو هيئة التدريس']
   ].filter(([r]) => r !== door);
   return `<!doctype html>

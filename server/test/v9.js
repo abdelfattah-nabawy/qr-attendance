@@ -93,19 +93,19 @@ async function main() {
   check('أسماء الأدوار عربية', labels.affairs_manager === 'مدير شؤون الطلاب' && labels.vice_dean === 'وكيل الكلية' && labels.dean === 'عميد الكلية', labels);
 
   const am = client();
-  r = await am('/login', { form: { username: 'am9', password: 'am9-pass-1', door: 'affairs_manager' } });
+  r = await am('/login', { form: { username: 'am9', password: 'am9-pass-1', door: 'affairs' } });
   check('مدير شئون الطلاب بيدخل من بوابته', r.status === 302 && r.location === '/password', r.location);
   await am('/password', { form: { current: 'am9-pass-1', next: 'am9-pass-2', confirm: 'am9-pass-2' } });
   r = await am('/affairs');
   check('وبيوصل صفحة شئون الطلاب', r.status === 200, r.status);
 
   const vd = client();
-  r = await vd('/login', { form: { username: 'vd9', password: 'vd9-pass-1', door: 'vice_dean' } });
+  r = await vd('/login', { form: { username: 'vd9', password: 'vd9-pass-1', door: 'admin' } });
   check('وكيل الكلية بيدخل', r.status === 302 && r.location === '/password', r.location);
   await vd('/password', { form: { current: 'vd9-pass-1', next: 'vd9-pass-2', confirm: 'vd9-pass-2' } });
 
   const dn = client();
-  r = await dn('/login', { form: { username: 'dn9', password: 'dn9-pass-1', door: 'dean' } });
+  r = await dn('/login', { form: { username: 'dn9', password: 'dn9-pass-1', door: 'admin' } });
   check('عميد الكلية بيدخل', r.status === 302 && r.location === '/password', r.location);
   await dn('/password', { form: { current: 'dn9-pass-1', next: 'dn9-pass-2', confirm: 'dn9-pass-2' } });
 
@@ -126,15 +126,17 @@ async function main() {
     check(who + ' بيشوف التقارير', r.status === 200, r.status);
     r = await c('/affairs/letters');
     check(who + ' بيشوف الخطابات', r.status === 200, r.status);
-    r = await c('/affairs/students/20236001/reset-password', { form: {} });
-    check(who + ' مابيعملش إعادة تعيين', r.status === 403, r.status);
-    r = await c('/affairs/students/20236001/device', { form: { action: 'release' } });
-    check(who + ' مابيفكّش ربط جهاز', r.status === 403, r.status);
     r = await c('/admin/doctors');
-    check(who + ' مابيدخلش إدارة الدكاترة', r.status === 403, r.status);
+    check(who + ' بيدخل إدارة الدكاترة', r.status === 200, r.status);
+    r = await c('/admin/users');
+    check(who + ' بيدخل حسابات الموظفين', r.status === 200, r.status);
+    r = await c('/affairs');
+    check(who + ' بيدخل شئون الطلاب', r.status === 200, r.status);
   }
-  r = await vd('/affairs');
-  check('وكيل الكلية مش بياخد صفحة تعديل الطلاب', r.status === 403, r.status);
+  r = await vd('/affairs/students/20236002/reset-password', { form: {} });
+  check('وكيل الكلية بيعمل إعادة تعيين', r.status === 302 && String(r.location).includes('notice='), r.location);
+  r = await dn('/admin/doctors', { form: { name: 'د. عميد', username: 'dn_doc9', title: 'مدرس', department: 'التمريض', courses: [] } });
+  check('العميد بيعمل دكتور', r.status === 200, r.status);
 
   /* ---------- 3) تغيير كلمة المرور ---------- */
   console.log('\n3) تغيير كلمة المرور');
@@ -143,10 +145,10 @@ async function main() {
   r = await vd('/password', { form: { current: 'vd9-pass-2', next: 'vd9-pass-3', confirm: 'vd9-pass-3' } });
   check('التغيير بكلمة المرور الصح بينجح', r.status === 302 && String(r.location).includes('saved=1'), r.location);
   const vdOld = client();
-  r = await vdOld('/login', { form: { username: 'vd9', password: 'vd9-pass-2', door: 'vice_dean' } });
+  r = await vdOld('/login', { form: { username: 'vd9', password: 'vd9-pass-2', door: 'admin' } });
   check('كلمة المرور القديمة مابقتش تدخل', r.status === 401, r.status);
   const vdNew = client();
-  r = await vdNew('/login', { form: { username: 'vd9', password: 'vd9-pass-3', door: 'vice_dean' } });
+  r = await vdNew('/login', { form: { username: 'vd9', password: 'vd9-pass-3', door: 'admin' } });
   check('والجديدة بتدخل', r.status === 302 && r.location !== '/password', r.location);
 
   /* ---------- 4) أول دخول للطالب + إعادة التعيين ---------- */

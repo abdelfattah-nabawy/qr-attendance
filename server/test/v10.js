@@ -162,20 +162,55 @@ async function main() {
   console.log('\nو) الأدوار التانية');
   const dn = client();
   await admin('/admin/users', { form: { name: 'عميد', username: 'dn10', role: 'dean', password: 'dn10-pass-1' } });
-  r = await dn('/login', { form: { username: 'dn10', password: 'dn10-pass-1', door: 'dean' } });
+  r = await dn('/login', { form: { username: 'dn10', password: 'dn10-pass-1', door: 'admin' } });
   await dn('/password', { form: { current: 'dn10-pass-1', next: 'dn10-pass-2', confirm: 'dn10-pass-2' } });
   r = await dn('/affairs/deprived');
   check('العميد لسه بيشوف كشف الحرمان', r.status === 200, r.status);
+  r = await dn('/admin/users');
+  check('والعميد بقى ليه صلاحيات كاملة', r.status === 200, r.status);
   r = await dn('/dept');
   check('ومابيدخلش لوحة منسق القسم', r.status === 403, r.status);
   const am = client();
   await admin('/admin/users', { form: { name: 'مدير شئون', username: 'am10', role: 'affairs_manager', password: 'am10-pass-1' } });
-  await am('/login', { form: { username: 'am10', password: 'am10-pass-1', door: 'affairs_manager' } });
+  await am('/login', { form: { username: 'am10', password: 'am10-pass-1', door: 'affairs' } });
   await am('/password', { form: { current: 'am10-pass-1', next: 'am10-pass-2', confirm: 'am10-pass-2' } });
   r = await am('/affairs');
   check('مدير شئون الطلاب لسه شغال', r.status === 200, r.status);
   r = await am('/dept');
   check('ومابيدخلش لوحة منسق القسم', r.status === 403, r.status);
+
+  /* ---------- ز) الحسابات التجريبية اتشالت + حساب كامل الصلاحيات ---------- */
+  console.log('\nز) الحسابات التجريبية والحساب الكامل');
+  check('مفيش حسابات موظفين تجريبية', db.prepare('SELECT COUNT(*) n FROM users WHERE is_demo = 1').get().n === 0);
+  check('مفيش طلبة تجريبيين', db.prepare('SELECT COUNT(*) n FROM students WHERE is_demo = 1').get().n === 0);
+  const demoLogin = client();
+  r = await demoLogin('/student/login', { form: { academic_number: '123456789', national_id: '123456789' } });
+  check('بيانات الحساب التجريبي القديم مابتدخلش', r.status === 401, r.status);
+
+  const auth = require('../src/auth');
+  const wdb2 = pg.pgEnabled ? db : new (require('better-sqlite3'))(DB);
+  wdb2.prepare(`INSERT INTO users (username, password, name, role, active, must_change_password, is_demo)
+    VALUES ('olddemo', ?, 'حساب تجريبي', 'admin', 1, 0, 1)`).run(auth.hashPassword('olddemo-pass-1'));
+  const demoAdmin = client();
+  r = await demoAdmin('/login', { form: { username: 'olddemo', password: 'olddemo-pass-1', door: 'admin' } });
+  check('الحساب التجريبي القديم بيدخل قبل التقاعد', r.status === 302, r.status);
+  const retired = require('../src/demo').retireDemoAccounts({ username: 'test', role: 'admin' });
+  check('التقاعد وقّف الحساب التجريبي', retired.users >= 1, retired);
+  const demoAdmin2 = client();
+  r = await demoAdmin2('/login', { form: { username: 'olddemo', password: 'olddemo-pass-1', door: 'admin' } });
+  check('وبعد التقاعد مابقاش يدخل', r.status === 403 || r.status === 401, r.status);
+
+  wdb2.prepare(`INSERT INTO users (username, password, name, role, active, must_change_password, is_demo)
+    VALUES ('hudoor_admin', ?, 'مدير الحضور', 'admin', 1, 1, 0)`).run(auth.hashPassword('hudoor-temp-pass-1'));
+  const full = client();
+  r = await full('/login', { form: { username: 'hudoor_admin', password: 'hudoor-temp-pass-1', door: 'admin' } });
+  check('الحساب الكامل بيدخل وبيتطلب تغيير كلمة المرور', r.status === 302 && r.location === '/password', r.location);
+  r = await full('/password', { form: { current: 'hudoor-temp-pass-1', next: 'hudoor-strong-2', confirm: 'hudoor-strong-2' } });
+  check('وبيغيّرها', r.status === 302 && String(r.location).includes('saved=1'), r.location);
+  for (const path of ['/admin', '/sessions', '/courses', '/affairs', '/admin/users', '/admin/doctors', '/admin/staff/import', '/timetable', '/stats', '/admin/system']) {
+    r = await full(path);
+    check('الحساب الكامل بيفتح ' + path, r.status === 200, r.status);
+  }
 
   try { server.kill('SIGTERM'); } catch (e) {}
   await sleep(200);

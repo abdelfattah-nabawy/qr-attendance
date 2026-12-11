@@ -45,9 +45,9 @@ services:
         value: /opt/render/project/src/server/data/backups
       - key: NATIONAL_ID_MODE
         value: last4
-      # حسابات التجربة (123456789) — تظهر في اللوحة بشارة «تجريبي» وتتحذف بضغطة
+      # حسابات التجربة مقفولة نهائيًا: مفيش حسابات تجريبية بتتنشأ (v10)
       - key: SEED_DEMO_ACCOUNTS
-        value: "1"
+        value: "0"
       # التسجيل الذاتي بالبريد مغلق: الحسابات من كشف الكلية
       - key: SELF_SIGNUP
         value: "0"

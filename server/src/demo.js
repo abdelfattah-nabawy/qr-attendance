@@ -41,8 +41,33 @@ function ensureUser(role, name) {
   return { user: db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid), created: true };
 }
 
+/**
+ * تقاعد الحسابات التجريبية: لما العلم يكون مقفول، أي حساب تجريبي قديم بيتوقف
+ * (مش بيتحذف، عشان تاريخه يفضل)، وما بيقدرش يدخل.
+ */
+function retireDemoAccounts(actor) {
+  const users = db.prepare('SELECT id, username, role FROM users WHERE is_demo = 1 AND active = 1').all();
+  const students = db.prepare("SELECT id FROM students WHERE is_demo = 1 AND active = 1").all();
+  const tx = db.transaction(() => {
+    users.forEach((u) => {
+      db.prepare('UPDATE users SET active = 0, must_change_password = 0 WHERE id = ?').run(u.id);
+      audit.log(db, actor || { username: 'system', role: 'system' }, 'demo.retire', u.role + ':' + u.username);
+    });
+    students.forEach((s2) => {
+      db.prepare("UPDATE students SET active = 0, status = 'blocked', blocked_at = ?, blocked_by = 'demo-retire', token_version = token_version + 1 WHERE id = ?")
+        .run(nowIso(), s2.id);
+      audit.log(db, actor || { username: 'system', role: 'system' }, 'demo.retire.student', s2.id);
+    });
+  });
+  tx();
+  return { users: users.length, students: students.length };
+}
+
 function seedDemoAccounts() {
-  if (!config.seedDemoAccounts) return { ok: false, reason: 'SEED_DEMO_ACCOUNTS off', created: [] };
+  if (!config.seedDemoAccounts) {
+    const retired = retireDemoAccounts(null);
+    return { ok: false, reason: 'SEED_DEMO_ACCOUNTS off', created: [], retired };
+  }
   // الحسابات التجريبية بتتنشأ مرة واحدة بس: لو المدير حذفها، مش بترجع مع إعادة التشغيل
   if (db.prepare("SELECT value FROM meta WHERE key = 'demo.seeded'").get()) {
     return { ok: true, created: [], skipped: 'already seeded' };
@@ -129,4 +154,4 @@ function deleteAllDemo(actor) {
   return { users, students };
 }
 
-module.exports = { DEMO, seedDemoAccounts, listDemoAccounts, demoCount, deleteDemoStudent, deleteAllDemo };
+module.exports = { DEMO, seedDemoAccounts, retireDemoAccounts, listDemoAccounts, demoCount, deleteDemoStudent, deleteAllDemo };
