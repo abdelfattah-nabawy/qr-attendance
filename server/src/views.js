@@ -83,6 +83,13 @@ function navFor(user) {
       ['/stats', 'stats', 'الإحصائيات']
     ];
   }
+  if (user.role === 'dept_coordinator') {
+    return [
+      ['/dept', 'dept', 'قسمي'],
+      ['/dept/doctors/new', 'deptNew', 'دكتور جديد'],
+      ['/password', 'password', 'كلمة المرور']
+    ];
+  }
   if (user.role === 'vice_dean' || user.role === 'dean') {
     return [
       ['/stats', 'stats', 'الإحصائيات'],

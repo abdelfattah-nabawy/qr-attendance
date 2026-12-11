@@ -100,7 +100,7 @@ function clearStudentSession(res) {
 
 /** يربط req.user (موظف) و req.student (طالب) بالكوكيز الحالية إن وُجدت */
 function attachUser(db) {
-  const staffStmt = db.prepare('SELECT id, username, name, role, active, must_change_password, is_demo FROM users WHERE id = ?');
+  const staffStmt = db.prepare('SELECT id, username, name, role, active, must_change_password, is_demo, email, department, dept_level FROM users WHERE id = ?');
   const studentStmt = db.prepare('SELECT * FROM students WHERE id = ?');
   return (req, res, next) => {
     const cookies = parseCookies(req);

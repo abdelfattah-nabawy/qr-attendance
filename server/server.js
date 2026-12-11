@@ -108,7 +108,8 @@ function reloadStudent(id) {
 
 const panelFor = (user) => (!user ? '/' : user.role === 'admin' ? '/admin'
   : (user.role === 'affairs' || user.role === 'affairs_manager') ? '/affairs'
-  : OVERSIGHT.includes(user.role) ? '/stats' : '/faculty');
+  : OVERSIGHT.includes(user.role) ? '/stats'
+  : user.role === 'dept_coordinator' ? '/dept' : '/faculty');
 
 function forbidden(req, res, message) {
   if (isApi(req)) return res.status(403).json({ ok: false, reason: 'forbidden', error: message });
@@ -221,6 +222,11 @@ app.post('/login', (req, res) => {
   if (door) {
     const check = U.authenticate(username, password, door);
     if (check.ok) user = check.user;
+    /* منسق القسم بيدخل من بوابة هيئة التدريس */
+    else if (door === 'faculty') {
+      const alt = U.authenticate(username, password, 'dept_coordinator');
+      if (alt.ok) user = alt.user;
+    }
   } else {
     // بوابة غير محددة (رابط قديم): نجرب الأدوار بالترتيب
     for (const role of DOORS) {
@@ -255,7 +261,7 @@ app.post('/logout', (req, res) => {
 });
 
 /* ---------- تغيير كلمة المرور ---------- */
-app.get('/password', requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'), (req, res) => {
+app.get('/password', requireRole(...U.ROLES), (req, res) => {
   res.send(VStaff.passwordPage({
     user: req.user,
     required: !!req.user.must_change_password,
@@ -264,7 +270,7 @@ app.get('/password', requireRole('admin', 'affairs', 'affairs_manager', 'vice_de
   }));
 });
 
-app.post('/password', requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'), (req, res) => {
+app.post('/password', requireRole(...U.ROLES), (req, res) => {
   const result = U.changeOwnPassword(req.user, req.body.current, req.body.next, req.body.confirm);
   if (!result.ok) return res.redirect('/password?e=' + encodeURIComponent(result.error));
   const fresh = U.byId(req.user.id);
@@ -934,7 +940,8 @@ app.get('/admin/users', adminOnly, (req, res) => {
 app.post('/admin/users', adminOnly, (req, res) => {
   const result = U.createStaff({
     name: req.body.name, username: req.body.username, role: req.body.role,
-    password: req.body.password, email: req.body.email
+    password: req.body.password, email: req.body.email,
+    department: req.body.department, deptLevel: req.body.dept_level
   }, req.user);
   if (!result.ok) return res.redirect('/admin/users?e=' + encodeURIComponent(result.error));
   const key = U.putOnce({
@@ -996,7 +1003,7 @@ app.post('/admin/demo/delete-all', adminOnly, (req, res) => {
    ======================================================================= */
 
 /* ---------- إحصائيات: المدير كل حاجة، المحاضر مواده، شئون الطلاب الأرقام المجمّعة ---------- */
-app.get('/stats', requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'), (req, res) => {
+app.get('/stats', requireRole(...U.ROLES), (req, res) => {
   const data = STATS.overview({ role: req.user.role, userId: req.user.id });
   res.send(VO.statsPage({ user: req.user, data }));
 });
@@ -1213,7 +1220,7 @@ app.post('/courses/:id/teachers/:userId/primary', courseAdmin, (req, res) => {
 /* =======================================================================
    المواد والجلسات (مدير + عضو هيئة تدريس)
    ======================================================================= */
-const teaching = requireRole('admin', 'faculty');
+const teaching = requireRole('admin', 'faculty', 'dept_coordinator');
 
 /* =======================================================================
    v5 — تقارير الحضور، كشوف PDF، الجدول الأسبوعي
@@ -1925,6 +1932,8 @@ const SI = require('./src/staff-import');
 const V7 = require('./src/views-v7');
 const DOC = require('./src/doctors');
 const VD = require('./src/views-doctors');
+const DEPT = require('./src/dept');
+const VDept = require('./src/views-dept');
 const LETTERS = require('./src/letters');
 const PDF = require('./src/pdf');
 
@@ -2145,8 +2154,8 @@ app.post('/admin/doctors/:id/active', adminOnly, (req, res) => {
 app.get('/courses/:id/deprived.pdf', teaching, (req, res, next) => {
   const lecture = C.getLecture(req.params.id);
   if (!lecture) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
-  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
-    return forbidden(req, res, 'المادة دي مش مسندة لحسابك.');
+  if (!DEPT.canReadLecture(req.user, lecture)) {
+    return forbidden(req, res, 'المادة دي مش من مواد قسمك.');
   }
   const rep = ATT.courseReport(lecture.id);
   const teachers = C.teachersOf(lecture.id).map((t) => t.name).join(' / ');
@@ -2241,6 +2250,42 @@ app.post('/affairs/students/:id/reset-password', studentAdmin, (req, res) => {
   S.resetAccount(student.id, req.user);
   res.redirect('/affairs?notice=' + encodeURIComponent(
     `تمت إعادة تعيين كلمة مرور ${student.name}: الرقم الجامعي مؤقتًا، وهيتطلب تغييرها عند أول دخول.`));
+});
+
+/* ---------- منسق القسم ---------- */
+const deptOnly = requireRole('dept_coordinator');
+
+app.get('/dept', deptOnly, (req, res) => {
+  res.send(VDept.deptPage({
+    user: req.user,
+    data: DEPT.stats(req.user),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.get('/dept/doctors/new', deptOnly, (req, res) => {
+  res.send(VDept.deptDoctorFormPage({
+    user: req.user,
+    lectures: DEPT.courses(req.user),
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/dept/doctors', deptOnly, (req, res) => {
+  const out = DEPT.createDoctor(req.user, {
+    name: req.body.name, username: req.body.username, title: req.body.title,
+    nationalId: req.body.nationalId, email: req.body.email, phone: req.body.phone,
+    courses: asArray(req.body.courses)
+  }, req.user);
+  if (!out.ok) return res.redirect('/dept/doctors/new?e=' + encodeURIComponent(out.error));
+  res.send(VDept.deptDoctorFormPage({
+    user: req.user,
+    lectures: DEPT.courses(req.user),
+    doctor: { ...out.user, courses: out.assigned || [] },
+    password: out.password,
+    notice: 'تم إنشاء حساب الدكتور — سلّمه كلمة المرور المؤقتة.'
+  }));
 });
 
 /* ---------- errors ---------- */

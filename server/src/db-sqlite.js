@@ -498,6 +498,7 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   } catch (e) { /* موجود */ }
   addColumn('users', 'title', 'TEXT');
   addColumn('users', 'department', 'TEXT');
+  addColumn('users', 'dept_level', 'TEXT');
   addColumn('users', 'phone', 'TEXT');
   addColumn('users', 'national_id_hash', 'TEXT');
   addColumn('users', 'national_id_tail', 'TEXT');

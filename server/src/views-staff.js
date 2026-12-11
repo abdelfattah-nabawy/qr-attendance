@@ -158,8 +158,17 @@ function adminUsersPage({ user, staff, counts, flash, notice, error }) {
             <div class="field"><label>النوع</label>
               <select name="role" required>
                 <option value="affairs">شئون الطلاب</option>
+                <option value="affairs_manager">مدير شؤون الطلاب</option>
                 <option value="faculty">عضو هيئة تدريس</option>
+                <option value="dept_coordinator">منسق القسم</option>
+                <option value="vice_dean">وكيل الكلية</option>
+                <option value="dean">عميد الكلية</option>
               </select></div>
+            <div class="field"><label>القسم (لمنسق القسم)</label>
+              <input name="department" placeholder="مثال: الميكروبيولوجي">
+              <span class="hint">إلزامي للمنسق — بيشوف مواد القسم ده بس.</span></div>
+            <div class="field"><label>الفرقة (اختياري للمنسق)</label>
+              <input name="dept_level" placeholder="1 أو 2 … اتركها فاضية لقسم كامل"></div>
             <div class="field"><label>كلمة مرور مؤقتة (اتركها فاضية ونجهّزها)</label>
               <input name="password" dir="ltr" autocomplete="new-password" placeholder="تتولد تلقائيًا وتظهر مرة واحدة">
               <span class="hint">الحساب بيتطلب تغييرها عند أول دخول.</span></div>

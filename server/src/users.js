@@ -14,8 +14,10 @@ const { db } = require('./db');
 const { hashPassword, verifyPassword } = require('./auth');
 const audit = require('./audit');
 
-const ROLES = ['admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'];
-const ASSIGNABLE = ['affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty'];
+const ROLES = ['admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty', 'dept_coordinator'];
+const ASSIGNABLE = ['affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty', 'dept_coordinator'];
+/* منسق القسم: بيشوف قسمه وبس، وبيعمل دكاترة جوه قسمه */
+const DEPT_ROLE = 'dept_coordinator';
 /* أدوار إشراف: بتشوف التقارير والكشوف والخطابات — قراءة بس، مفيش تعديل */
 const OVERSIGHT = ['vice_dean', 'dean'];
 /* كل الأدوار اللي بتشوف شغل شئون الطلاب */
@@ -26,7 +28,8 @@ const ROLE_LABEL = {
   affairs_manager: 'مدير شؤون الطلاب',
   vice_dean: 'وكيل الكلية',
   dean: 'عميد الكلية',
-  faculty: 'عضو هيئة تدريس'
+  faculty: 'عضو هيئة تدريس',
+  dept_coordinator: 'منسق القسم'
 };
 
 /* ---------- كلمة مرور مؤقتة تُعرض مرة واحدة ---------- */
@@ -71,7 +74,7 @@ const countByRole = () => {
 };
 
 /* ---------- إنشاء وتعديل ---------- */
-function createStaff({ name, username, password, role, email }, actor) {
+function createStaff({ name, username, password, role, email, department, deptLevel: deptLevelIn }, actor) {
   const cleanName = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const user = String(username || '').trim();
   const cleanRole = String(role || '');
@@ -81,14 +84,19 @@ function createStaff({ name, username, password, role, email }, actor) {
   }
   if (!ASSIGNABLE.includes(cleanRole)) return { ok: false, error: 'النوع لازم يكون شئون الطلاب أو عضو هيئة تدريس.' };
   if (findByLogin(user, cleanRole)) return { ok: false, error: 'الاسم ده مستخدم بالفعل في نفس النوع.' };
+  const dept = String(department || '').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
+  const deptLevel = String(deptLevelIn || '').trim().slice(0, 20) || null;
+  if (cleanRole === 'dept_coordinator' && !dept) {
+    return { ok: false, error: 'منسق القسم لازم يكون له قسم — اكتب اسم القسم.' };
+  }
 
   const generated = !String(password || '').trim();
   const pass = generated ? tempPassword() : String(password);
   if (pass.length < 8) return { ok: false, error: 'كلمة المرور لازم ٨ حروف على الأقل.' };
 
-  const info = db.prepare(`INSERT INTO users (username, password, name, role, active, must_change_password, is_demo, email, created_by)
-    VALUES (?,?,?,?,1,1,0,?,?)`).run(user, hashPassword(pass), cleanName, cleanRole,
-    String(email || '').trim() || null, actor ? actor.username : null);
+  const info = db.prepare(`INSERT INTO users (username, password, name, role, active, must_change_password, is_demo, email, created_by, department, dept_level)
+    VALUES (?,?,?,?,1,1,0,?,?,?,?)`).run(user, hashPassword(pass), cleanName, cleanRole,
+    String(email || '').trim() || null, actor ? actor.username : null, dept, deptLevel);
   audit.log(db, actor, 'staff.create', `${cleanRole}:${user}`);
   return { ok: true, user: byId(info.lastInsertRowid), password: pass, generated };
 }
@@ -155,7 +163,7 @@ function authenticate(username, password, role) {
 }
 
 module.exports = {
-  ROLES, ASSIGNABLE, OVERSIGHT, AFFAIRS_LIKE, ROLE_LABEL, USERNAME_RE,
+  ROLES, ASSIGNABLE, OVERSIGHT, AFFAIRS_LIKE, DEPT_ROLE, ROLE_LABEL, USERNAME_RE,
   tempPassword, putOnce, takeOnce,
   findByLogin, byId, listStaff, listFaculty, countByRole,
   createStaff, setActive, resetPassword, changeOwnPassword, deleteStaff, authenticate
