@@ -176,6 +176,25 @@ function readDump(row) {
 }
 
 /**
+ * على Postgres: التسلسلات اللي بتملأ عمود id — الجداول اللي مفتاحها نص (زي students و sessions)
+ * مفيش لها تسلسل خالص، ولو حاولنا نضبطه بنضرب خطأ. فبنسأل القاعدة مرة واحدة قبل المعاملة،
+ * عشان الحساب يبان بره الـ transaction وما يوقفّهاش لو حصلت مشكلة.
+ */
+function pgIdSequences() {
+  const out = [];
+  TABLES.forEach((t) => {
+    if (!columnsOf(t).includes('id')) return;
+    try {
+      const row = db.prepare("SELECT pg_get_serial_sequence(?, 'id') AS seq").get(t);
+      if (row && row.seq) out.push({ table: t, seq: row.seq });
+    } catch (e) {
+      console.error('[نسخ احتياطي] تعذّر قراءة تسلسل ' + t + ': ' + e.message);
+    }
+  });
+  return out;
+}
+
+/**
  * بيطبّق التفريغ على القاعدة الحالية: بيمسح صفوف الجداول المستهدفة ويكتب صفوف النسخة.
  * بيستخدم أعمدة الجدول الحالية (تقاطعها مع أعمدة النسخة) — فنسخة أقدم/أحدث بتشتغل.
  */
@@ -183,6 +202,21 @@ function applyDump(dump) {
   const summary = { tables: 0, rows: 0, skipped: [] };
   const isSqlite = backend === 'sqlite';
   if (isSqlite) { try { db.pragma('foreign_keys = OFF'); } catch (e) { /* ignore */ } }
+  /* Postgres: الكتابة برقم صريح مش بتحرّك الـ sequence، فلازم نظبطه على أكبر رقم موجود.
+     بنجيب قائمة التسلسلات الأول (قراءة بس) قبل ما نبدأ المعاملة. */
+  const sequences = isSqlite ? [] : pgIdSequences();
+
+  /* كل جدول في savepoint لوحده: لو تسلسل واحد فشل، الباقي بيكمّل والاسترجاع ما بيفشلش كله. */
+  const resetSequence = ({ table, seq }) => {
+    db.raw.query('SAVEPOINT backup_seq', []);
+    try {
+      db.prepare(`SELECT setval(?::regclass, (SELECT COALESCE(MAX(id), 0) + 1 FROM ${table}), false)`).run(seq);
+      db.raw.query('RELEASE SAVEPOINT backup_seq', []);
+    } catch (e) {
+      try { db.raw.query('ROLLBACK TO SAVEPOINT backup_seq', []); } catch (e2) { /* ignore */ }
+      console.error('[نسخ احتياطي] تعذّر ضبط التسلسل في ' + table + ': ' + e.message);
+    }
+  };
 
   const run = () => {
     [...TABLES].reverse().forEach((t) => {
@@ -213,18 +247,7 @@ function applyDump(dump) {
 
     /* Postgres: الأرقام التلقائية بتتقدّم لوحدها؛ الكتابة برقم صريح مش بتحرّك الـ sequence،
        فلازم نظبطه على أكبر رقم موجود — وإلا أول إدخال جديد يصطدم برقم قديم. */
-    if (!isSqlite) {
-      TABLES.forEach((t) => {
-        const live = columnsOf(t);
-        if (!live.includes('id')) return;
-        try {
-          db.prepare(`SELECT setval(pg_get_serial_sequence('${t}', 'id'),
-            COALESCE((SELECT MAX(id) FROM ${t}), 0) + 1, false)`).all();
-        } catch (e) {
-          console.error('[نسخ احتياطي] تعذّر ضبط التسلسل في ' + t + ': ' + e.message);
-        }
-      });
-    }
+    if (!isSqlite) sequences.forEach(resetSequence);
   };
 
   try {

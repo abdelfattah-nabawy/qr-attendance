@@ -317,7 +317,11 @@ async function main() {
   check('ملف النسخة موجود على القرص', !!autoRow && fs.existsSync(path.join(BACKUP_DIR, autoRow.file_name)));
   check('النسخة فيها صفوف', !!autoRow && Number(autoRow.rows) > 0, autoRow && autoRow.rows);
   if (autoRow) {
-    check('النسخة SQLite على شكل ملف قاعدة', /sqlite-file/.test(autoRow.format) || !pg.pgEnabled, autoRow.format);
+    if (pg.pgEnabled) {
+      check('نسخة Postgres على شكل JSON', autoRow.format === 'json' && /\.json$/i.test(autoRow.file_name), { format: autoRow.format, file: autoRow.file_name });
+    } else {
+      check('نسخة SQLite على شكل ملف قاعدة', autoRow.format === 'sqlite-file' && /\.db$/i.test(autoRow.file_name), { format: autoRow.format, file: autoRow.file_name });
+    }
   }
 
   r = await admin('/admin/system');
@@ -356,6 +360,14 @@ async function main() {
     { baseline: studentsBaseline, now: db.prepare('SELECT COUNT(*) n FROM students').get().n });
   check('نسخة أمان قبل الاسترجاع اتعملت', db.prepare("SELECT COUNT(*) n FROM backups WHERE kind = 'pre-restore'").get().n >= 1);
   check('الحضور لسه موجود بعد الاسترجاع', db.prepare('SELECT COUNT(*) n FROM attendance').get().n >= 1);
+
+  /* بعد الاسترجاع: الأرقام التلقائية لازم تكون متظبطة، وإلا أول إدخال جديد يصطدم برقم قديم */
+  const lecturesBefore = db.prepare('SELECT COUNT(*) n FROM lectures').get().n;
+  r = await admin('/lectures', { form: { code: 'NUR-203', name: 'أطفال', owner_user_id: String(docId) } });
+  const newLecture = db.prepare("SELECT * FROM lectures WHERE code = 'NUR-203'").get();
+  check('إضافة مادة جديدة بعد الاسترجاع شغالة (التسلسل متظبط)',
+    !!newLecture && db.prepare('SELECT COUNT(*) n FROM lectures').get().n === lecturesBefore + 1,
+    { before: lecturesBefore, now: db.prepare('SELECT COUNT(*) n FROM lectures').get().n });
 
   /* الاحتفاظ بآخر BACKUP_KEEP (٣ في الاختبار) */
   for (let i = 0; i < 4; i++) await admin('/admin/system/backups/now', { form: {} });
@@ -522,8 +534,10 @@ async function main() {
   check('الطالبة اللي تحت الحد مش واصلها إنذار',
     !smtp.messages.some((m) => /تنبيه غياب/.test(mailText(m)) && m.to.join(',').includes('salma@example.com')),
     smtp.messages.map((m) => m.to));
-  check('حالة الإرسال اتسجلت في القاعدة',
-    db.prepare("SELECT COUNT(*) n FROM notifications WHERE email_status = 'sent'").get().n >= 1);
+  /* الحالة بتتكتب بعد ما SMTP يرد، فبنستناها بدل ما نقرا فورًا (على Postgres الرد بياخد لحظة أطول) */
+  const statusSaved = await waitFor(() => db.prepare("SELECT COUNT(*) n FROM notifications WHERE email_status = 'sent'").get().n >= 1);
+  check('حالة الإرسال اتسجلت في القاعدة', statusSaved,
+    db.prepare('SELECT id, email_status FROM notifications').all());
   check('الإيميل مش بيتبعت مرتين', await (async () => {
     const before = smtp.messages.filter((m) => /تنبيه غياب/.test(mailText(m))).length;
     await sleep(600);
