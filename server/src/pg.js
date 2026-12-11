@@ -15,7 +15,7 @@ const WAIT_MS = 30000;
 
 /* الجداول اللي مفتاحها رقم تلقائي — عشان lastInsertRowid */
 const AUTO_ID_TABLES = new Set([
-  'users', 'lectures', 'attendance', 'audit', 'email_codes', 'mail_log', 'device_locks',
+  'users', 'lectures', 'attendance', 'attendance_voids', 'letters', 'audit', 'email_codes', 'mail_log', 'device_locks',
   'enrollments', 'roster_conflicts', 'absence_warnings', 'timetable_slots', 'notifications',
   'backups', 'weekly_reports', 'lecture_teachers'
 ]);

@@ -143,9 +143,10 @@ async function main() {
   const REG = require('../src/regulation');
   const st = (absent, counted) => REG.statusFor({ present: counted - absent, absent, counted });
   check('٠٪ غياب = مسموح', st(0, 10).status === 'ok');
-  check('١٤٪ غياب = مسموح (تحت عتبة الإنذار)', st(14, 100).status === 'ok', st(14, 100));
-  check('١٥٪ بالظبط = إنذار', st(15, 100).status === 'warning', st(15, 100));
-  check('٢٤٪ = إنذار لسه', st(24, 100).status === 'warning', st(24, 100));
+  check('٩٪ غياب = مسموح (تحت الإنذار الأول)', st(9, 100).status === 'ok', st(9, 100));
+  check('١٠٪ بالظبط = إنذار أول', st(10, 100).status === 'warn1', st(10, 100));
+  check('١٥٪ بالظبط = إنذار تاني', st(15, 100).status === 'warn2', st(15, 100));
+  check('٢٤٪ = إنذار تاني لسه', st(24, 100).status === 'warn2', st(24, 100));
   check('٢٥٪ بالظبط = محروم', st(25, 100).status === 'deprived', st(25, 100));
   check('النسبة بتتحسب بمنزلة عشرية', st(1, 3).absencePct === 33.3, st(1, 3));
 
@@ -183,7 +184,7 @@ async function main() {
   const rep1 = require('../src/attendance').courseReport(lecture.id);
   const youssef1 = rep1.students.find((s) => s.id === '20234002');
   check('العذر المقبول اتشال من الحساب', youssef1.excused === 1 && youssef1.counted === 3, { exc: youssef1.excused, counted: youssef1.counted });
-  check('ونسبة الغياب بقت ١٠٠٪ من ٣ جلسات', youssef1.absencePct === 100 && youssef1.status === 'deprived', { p: youssef1.absencePct });
+  check('العذر خلّى الحالة منسحب (W) مش محروم', youssef1.absencePct === 100 && youssef1.status === 'withdrawn', { p: youssef1.absencePct, s: youssef1.status });
   const mariam1 = rep1.students.find((s) => s.id === '20234003');
   check('مريم اتأثرتش بالعذر', mariam1.excused === 0 && mariam1.absent === 1, mariam1 && mariam1.excused);
 

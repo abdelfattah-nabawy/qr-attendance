@@ -43,6 +43,7 @@ const VO = require('./src/views-ops');
 const B = require('./src/backup');
 const STATS = require('./src/stats');
 const TI = require('./src/timetable-import');
+const REG = require('./src/regulation');
 const C = require('./src/courses');
 const VC = require('./src/views-courses');
 
@@ -842,6 +843,7 @@ app.get('/affairs/export.csv', studentAdmin, (req, res) => {
    المدير: الحسابات، سجل التدقيق، الحسابات التجريبية
    ======================================================================= */
 const adminOnly = requireRole('admin');
+const asArray = (v) => [].concat(v == null ? [] : v).flatMap((x) => String(x).split(',')).map((x) => x.trim()).filter(Boolean);
 
 function demoView() {
   const demo = D.listDemoAccounts();
@@ -977,12 +979,21 @@ function systemView(req, res, extra = {}) {
     backups: B.list(),
     email: N.emailStats(),
     weekly: config.weekly,
+    thresholds: REG.collegeThresholds(),
     notice: extra.notice || (req.query.notice ? String(req.query.notice).slice(0, 200) : null),
     error: extra.error || (req.query.e ? String(req.query.e).slice(0, 200) : null)
   }));
 }
 
 app.get('/admin/system', adminOnly, (req, res) => systemView(req, res));
+
+app.post('/admin/settings/thresholds', adminOnly, (req, res) => {
+  const out = REG.setThresholds({ warn1: req.body.warn1, warn2: req.body.warn2, deprive: req.body.deprive }, req.user);
+  res.redirect('/admin/system?' + (out.ok
+    ? 'notice=' + encodeURIComponent('تم حفظ العتبات: ' + out.warn1 + '% / ' + out.warn2 + '% / ' + out.deprive + '%')
+    : 'e=' + encodeURIComponent(out.error)));
+});
+
 
 app.post('/admin/system/backups/now', adminOnly, (req, res) => {
   try {
@@ -1140,6 +1151,13 @@ app.post('/courses/:id', courseAdmin, (req, res) => {
   if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
   res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
     result.changed ? 'تم حفظ بيانات المادة: ' + result.changes.join(' · ') : 'مفيش تغيير في البيانات.'));
+});
+
+app.post('/courses/:id/thresholds', courseAdmin, (req, res) => {
+  const out = REG.setCourseThresholds(req.params.id, { warn1: req.body.warn1, warn2: req.body.warn2, deprive: req.body.deprive }, req.user);
+  res.redirect('/courses/' + Number(req.params.id) + '?' + (out.ok
+    ? 'notice=' + encodeURIComponent('تم حفظ عتبات المادة.')
+    : 'e=' + encodeURIComponent(out.error)));
 });
 
 app.post('/courses/:id/teachers', courseAdmin, (req, res) => {
@@ -1430,17 +1448,39 @@ app.post('/sessions', teaching, (req, res) => {
     ? db.prepare("UPDATE sessions SET status = 'closed', closed_at = ? WHERE status = 'open'")
     : db.prepare("UPDATE sessions SET status = 'closed', closed_at = ? WHERE status = 'open' AND created_by = ?");
   const insert = db.prepare(`INSERT INTO sessions
-    (id, lecture_id, title, hall, lecturer_name, status, token_secret, settings, geo_lat, geo_lng, geo_label, opened_at, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    (id, lecture_id, title, hall, lecturer_name, status, token_secret, settings, geo_lat, geo_lng, geo_label, opened_at, created_by, hours, kind)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const tx = db.transaction(() => {
     if (req.user.role === 'admin') closeOpen.run(nowIso()); else closeOpen.run(nowIso(), req.user.id);
+    const hours = Math.min(12, Math.max(0.5, Number(req.body.hours) || 1));
+    const kind = REG.KINDS.includes(String(req.body.kind)) ? String(req.body.kind) : 'نظري';
     insert.run(id, lecture.id, String(req.body.title || 'محاضرة').trim(), String(req.body.hall || '').trim() || null,
-      req.user.name, 'open', T.newSecret(), settings, config.hallLat, config.hallLng, 'القاعة', nowIso(), req.user.id);
+      req.user.name, 'open', T.newSecret(), settings, config.hallLat, config.hallLng, 'القاعة', nowIso(), req.user.id, hours, kind);
     A.log(db, req.user, 'session.open', id + ' ' + lecture.code);
   });
   tx();
   res.redirect('/session/' + id);
 });
+
+/**
+ * نافذة تعديل الجلسة المقفولة: ٤٨ ساعة من القفل وبس، ولازم سبب متسجل.
+ * الجلسة المفتوحة مفيش عليها قيد.
+ */
+const CLOSED_EDIT_HOURS = 48;
+function closedEditWindow(session) {
+  if (!session || session.status === 'open') return { ok: true, closed: false };
+  const closedAt = session.closed_at ? new Date(session.closed_at).getTime() : NaN;
+  if (!Number.isFinite(closedAt)) return { ok: true, closed: true };
+  const hours = (Date.now() - closedAt) / 36e5;
+  if (hours > CLOSED_EDIT_HOURS) {
+    return {
+      ok: false,
+      closed: true,
+      error: `الجلسة مقفولة من أكتر من ${CLOSED_EDIT_HOURS} ساعة — التعديل بقى مش متاح، راجع شئون الطلاب أو المدير.`
+    };
+  }
+  return { ok: true, closed: true };
+}
 
 /** صلاحية الجلسة: المدير يشوف الكل، وعضو هيئة التدريس يشوف جلساته هو بس */
 function canManageSession(user, session) {
@@ -1476,6 +1516,46 @@ app.get('/session/:id/screen', teaching, loadOwnSession, (req, res) => {
   const session = req.sessionRow;
   const lecture = session.lecture_id ? db.prepare('SELECT * FROM lectures WHERE id = ?').get(session.lecture_id) : null;
   res.send(VS.screenPage({ session, lecture }));
+});
+
+/* ---------- تسجيل الحضور من جهاز المحاضر (kiosk) ---------- */
+app.get('/session/:id/kiosk', teaching, loadOwnSession, (req, res) => {
+  const session = req.sessionRow;
+  const lecture = session.lecture_id ? db.prepare('SELECT * FROM lectures WHERE id = ?').get(session.lecture_id) : null;
+  const roster = ATT.sessionRoster(session).students;
+  const present = db.prepare('SELECT student_id FROM attendance WHERE session_id = ?').all(session.id).map((r) => r.student_id);
+  res.send(VS.kioskPage({
+    user: req.user, session, lecture, roster, present,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/session/:id/kiosk', teaching, loadOwnSession, (req, res) => {
+  const session = req.sessionRow;
+  const roster = ATT.sessionRoster(session).students.map((s2) => s2.id);
+  const all = String(req.body.action || '') === 'all';
+  const want = all ? new Set(roster) : new Set(asArray(req.body.students));
+  const have = new Map(db.prepare('SELECT student_id, method FROM attendance WHERE session_id = ?').all(session.id)
+    .map((r) => [r.student_id, r.method]));
+  let added = 0;
+  let removed = 0;
+  const tx = db.transaction(() => {
+    want.forEach((sid) => {
+      if (have.has(sid) || !roster.includes(sid)) return;
+      db.prepare(`INSERT INTO attendance (session_id, student_id, checked_at, method, device, ip, note)
+        VALUES (?,?,?,?,?,?,?)`).run(session.id, sid, nowIso(), 'kiosk', null, clientIp(req), 'تسجيل من جهاز المحاضر ' + req.user.name);
+      added++;
+    });
+    have.forEach((method, sid) => {
+      if (want.has(sid) || method !== 'kiosk') return;
+      db.prepare('DELETE FROM attendance WHERE session_id = ? AND student_id = ?').run(session.id, sid);
+      removed++;
+    });
+    A.log(db, req.user, 'attendance.kiosk', `${session.id} +${added} -${removed}`);
+  });
+  tx();
+  res.redirect('/session/' + session.id + '/kiosk?notice=' + encodeURIComponent(`اتسجل ${added} واتشال ${removed}.`));
 });
 
 app.get('/session/:id/export.csv', teaching, loadOwnSession, (req, res) => {
@@ -1576,20 +1656,38 @@ app.post('/api/session/:id/close', teaching, loadOwnSession, (req, res) => {
 
 app.post('/api/session/:id/mark', teaching, loadOwnSession, (req, res) => {
   const session = req.sessionRow;
+  const window = closedEditWindow(session);
+  if (!window.ok) return res.status(409).json({ ok: false, reason: 'closed_window', error: window.error });
+  const reason = String((req.body && req.body.reason) || '').trim().slice(0, 200);
+  if (window.closed && !reason) return res.status(400).json({ ok: false, reason: 'reason_required', error: 'الجلسة مقفولة — لازم تكتب سبب التعديل.' });
   const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(req.body.studentId || ''));
   if (!student) return res.status(404).json({ error: 'الطالب غير موجود' });
   const exists = db.prepare('SELECT id FROM attendance WHERE session_id = ? AND student_id = ?').get(session.id, student.id);
   if (exists) return res.status(409).json({ error: 'الطالب مسجّل بالفعل' });
   db.prepare(`INSERT INTO attendance (session_id, student_id, checked_at, method, device, ip, note)
-    VALUES (?,?,?,?,?,?,?)`).run(session.id, student.id, nowIso(), 'manual', null, clientIp(req), 'تسجيل يدوي بواسطة ' + req.user.name);
-  A.log(db, req.user, 'attendance.manual', session.id + ':' + student.id);
+    VALUES (?,?,?,?,?,?,?)`).run(session.id, student.id, nowIso(), 'manual', null, clientIp(req),
+    'تسجيل يدوي بواسطة ' + req.user.name + (reason ? ' — ' + reason : ''));
+  A.log(db, req.user, 'attendance.manual', session.id + ':' + student.id + (reason ? ' — ' + reason : ''));
   res.json({ ok: true, totals: sessionTotals(session.id) });
 });
 
 app.delete('/api/session/:id/mark/:sid', teaching, loadOwnSession, (req, res) => {
-  db.prepare('DELETE FROM attendance WHERE session_id = ? AND student_id = ?').run(req.params.id, req.params.sid);
-  A.log(db, req.user, 'attendance.undo', req.params.id + ':' + req.params.sid);
-  res.json({ ok: true, totals: sessionTotals(req.params.id) });
+  const session = req.sessionRow;
+  const reason = String((req.body && req.body.reason) || req.query.reason || '').trim().slice(0, 200);
+  const window = closedEditWindow(session);
+  if (!window.ok) return res.status(409).json({ ok: false, reason: 'closed_window', error: window.error });
+  if (!reason) return res.status(400).json({ ok: false, reason: 'reason_required', error: 'لازم تكتب سبب الإلغاء.' });
+  const row = db.prepare('SELECT * FROM attendance WHERE session_id = ? AND student_id = ?').get(session.id, req.params.sid);
+  if (!row) return res.status(404).json({ ok: false, error: 'مفيش تسجيل حضور للطالب ده في الجلسة.' });
+  const tx = db.transaction(() => {
+    db.prepare(`INSERT INTO attendance_voids (session_id, student_id, checked_at, method, device, ip, note, voided_at, void_reason, voided_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(row.session_id, row.student_id, row.checked_at, row.method, row.device, row.ip,
+      row.note, nowIso(), reason, req.user ? req.user.username : null);
+    db.prepare('DELETE FROM attendance WHERE id = ?').run(row.id);
+    A.log(db, req.user, 'attendance.void', `${session.id}:${req.params.sid} — ${reason}`);
+  });
+  tx();
+  res.json({ ok: true, voided: true, reason, totals: sessionTotals(session.id) });
 });
 
 /* =======================================================================
@@ -1739,6 +1837,17 @@ app.post('/api/checkin', (req, res) => {
     if (clash) flag = 'device';
   }
 
+  /* ربط الجهاز: كل حساب طالب بيتربط بأول جهاز يسجّل منه */
+  const bound = String(student.bound_device || '').trim();
+  if (!bound) {
+    db.prepare('UPDATE students SET bound_device = ? WHERE id = ?').run(dKey, student.id);
+  } else if (bound !== dKey) {
+    return res.status(403).json({
+      ok: false, reason: 'device_bound',
+      error: 'الحساب مربوط بجهاز تاني — سجّل من نفس الموبايل اللي سجلت منه أول مرة، أو اطلب من شئون الطلاب فكّ الربط.'
+    });
+  }
+
   db.prepare(`INSERT INTO attendance (session_id, student_id, checked_at, method, device, ip, lat, lng, distance, flag)
     VALUES (?,?,?,?,?,?,?,?,?,?)`).run(session.id, student.id, nowIso(), 'qr', device || null, clientIp(req),
     lat ?? null, lng ?? null, distance, flag);
@@ -1781,10 +1890,13 @@ app.get('/healthz', (req, res) => {
    v7: الأعذار · سجل التغييرات · الحرمان · كشوف Excel · استيراد الموظفين
    ======================================================================= */
 const EX = require('./src/excuses');
-const REG = require('./src/regulation');
 const XP = require('./src/exports');
 const SI = require('./src/staff-import');
 const V7 = require('./src/views-v7');
+const DOC = require('./src/doctors');
+const VD = require('./src/views-doctors');
+const LETTERS = require('./src/letters');
+const PDF = require('./src/pdf');
 
 function xlsx(res, out) {
   if (!out) return res.status(404).send(V.errorPage({ user: null, code: 404, message: 'مفيش بيانات للكشف ده.' }));
@@ -1929,6 +2041,151 @@ app.post('/me/excuses', requireStudent, (req, res) => {
   });
   if (!out.ok) return res.redirect('/me/excuses?e=' + encodeURIComponent(out.error));
   res.redirect('/me/excuses?notice=' + encodeURIComponent('تم إرسال العذر — شئون الطلاب هتراجعه.'));
+});
+
+/* ---------- إدارة الدكاترة (شئون الطلاب) ---------- */
+app.get('/admin/doctors', requireRole('admin', 'affairs'), (req, res) => {
+  const q = req.query.q ? String(req.query.q).slice(0, 80) : '';
+  const state = req.query.state === 'active' ? 'active' : '';
+  res.send(VD.doctorsPage({
+    user: req.user,
+    rows: DOC.list({ q, includeInactive: state !== 'active' }),
+    filters: { q, state },
+    canEdit: req.user.role === 'admin',
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.get('/admin/doctors/new', adminOnly, (req, res) => {
+  res.send(VD.doctorFormPage({
+    user: req.user,
+    lectures: C.list({}),
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/admin/doctors', adminOnly, (req, res) => {
+  const out = DOC.create({
+    name: req.body.name, username: req.body.username, title: req.body.title,
+    department: req.body.department, nationalId: req.body.nationalId,
+    email: req.body.email, phone: req.body.phone, courses: asArray(req.body.courses)
+  }, req.user);
+  if (!out.ok) return res.redirect('/admin/doctors/new?e=' + encodeURIComponent(out.error));
+  res.send(VD.doctorFormPage({
+    user: req.user,
+    doctor: { ...out.user, courses: out.assigned || [] },
+    lectures: C.list({}),
+    password: out.password,
+    notice: 'تم إنشاء حساب الدكتور.'
+  }));
+});
+
+app.get('/admin/doctors/:id', adminOnly, (req, res) => {
+  const doctor = DOC.byId(req.params.id);
+  if (!doctor) return res.redirect('/admin/doctors?e=' + encodeURIComponent('الدكتور غير موجود.'));
+  res.send(VD.doctorFormPage({
+    user: req.user,
+    doctor: { ...doctor, courses: DOC.coursesOf(doctor.id) },
+    lectures: C.list({}),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/admin/doctors/:id', adminOnly, (req, res) => {
+  const out = DOC.update(req.params.id, {
+    name: req.body.name, title: req.body.title, department: req.body.department,
+    nationalId: req.body.nationalId, email: req.body.email, phone: req.body.phone,
+    courses: asArray(req.body.courses)
+  }, req.user);
+  if (!out.ok) return res.redirect('/admin/doctors/' + encodeURIComponent(req.params.id) + '?e=' + encodeURIComponent(out.error));
+  res.redirect('/admin/doctors/' + out.user.id + '?notice=' + encodeURIComponent('تم حفظ التعديلات.'));
+});
+
+app.post('/admin/doctors/:id/active', adminOnly, (req, res) => {
+  const active = String(req.body.active || '') === '1';
+  const out = DOC.setActive(req.params.id, active, req.user);
+  res.redirect('/admin/doctors?' + (out.ok
+    ? 'notice=' + encodeURIComponent(active ? 'تم تفعيل الحساب.' : 'تم إيقاف الحساب — تاريخه وجلساته زي ما هي.')
+    : 'e=' + encodeURIComponent(out.error)));
+});
+
+/* ---------- كشف المحرومين PDF لمادة ---------- */
+app.get('/courses/:id/deprived.pdf', teaching, (req, res, next) => {
+  const lecture = C.getLecture(req.params.id);
+  if (!lecture) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
+  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
+    return forbidden(req, res, 'المادة دي مش مسندة لحسابك.');
+  }
+  const rep = ATT.courseReport(lecture.id);
+  const teachers = C.teachersOf(lecture.id).map((t) => t.name).join(' / ');
+  PDF.deprivedSheet({ lecture, report: rep, owner: teachers })
+    .then((buf) => {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="deprived-${encodeURIComponent(lecture.code)}.pdf"`);
+      res.send(buf);
+    })
+    .catch(next);
+});
+
+/* ---------- خطابات الإنذار والحرمان ---------- */
+app.get('/affairs/letters', studentAdmin, (req, res) => {
+  res.send(V7.affairsLettersPage({
+    user: req.user,
+    rows: LETTERS.list({ kind: req.query.kind || null, studentId: req.query.student || null }),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/affairs/students/:id/letter', studentAdmin, (req, res, next) => {
+  const out = LETTERS.issue({
+    studentId: req.params.id,
+    kind: req.body.kind === 'deprive' ? 'deprive' : 'warn',
+    note: req.body.note,
+    lectureId: req.body.lecture_id || null
+  }, req.user);
+  if (!out.ok) return res.redirect('/affairs/letters?e=' + encodeURIComponent(out.error));
+  PDF.warningLetter({
+    student: out.student,
+    letterNo: out.no,
+    kind: out.letter.kind,
+    note: out.letter.note,
+    guardian: String(req.body.guardian || '').trim().slice(0, 80) || null
+  }).then((buf) => {
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="letter-${out.no}.pdf"`);
+    res.send(buf);
+  }).catch(next);
+});
+
+app.get('/affairs/letters/:id.pdf', studentAdmin, (req, res, next) => {
+  const letter = LETTERS.byId(req.params.id);
+  if (!letter) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الخطاب غير موجود.' }));
+  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(letter.student_id);
+  if (!student) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الطالب غير موجود.' }));
+  PDF.warningLetter({
+    student, letterNo: LETTERS.letterNo(letter), kind: letter.kind, note: letter.note,
+    guardian: student.guardian_name || null
+  }).then((buf) => {
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="letter-${LETTERS.letterNo(letter)}.pdf"`);
+    res.send(buf);
+  }).catch(next);
+});
+
+/* ---------- فكّ ربط جهاز الطالب ---------- */
+app.post('/affairs/students/:id/device', studentAdmin, (req, res) => {
+  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(req.params.id));
+  if (!student) return res.redirect('/affairs?e=' + encodeURIComponent('الطالب غير موجود.'));
+  if (String(req.body.action || '') === 'release') {
+    db.prepare('UPDATE students SET bound_device = NULL WHERE id = ?').run(student.id);
+    A.log(db, req.user, 'student.device.release', student.id);
+    return res.redirect('/affairs/' + encodeURIComponent(student.id) + '/edit?notice=' +
+      encodeURIComponent('اتفكّ ربط الجهاز — الطالب يقدر يسجل من جهاز جديد.'));
+  }
+  res.redirect('/affairs/' + encodeURIComponent(student.id) + '/edit');
 });
 
 /* ---------- errors ---------- */

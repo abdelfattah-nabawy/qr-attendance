@@ -21,6 +21,8 @@ const audit = require('./audit');
 const clock = require('./clock');
 
 /** ترتيب الإدخال: الأب قبل الابن (المفاتيح الأجنبية). الحذف بالعكس. */
+const APPEND_ONLY = new Set(['audit']);
+
 const TABLES = [
   'users',
   'students',
@@ -291,14 +293,18 @@ function applyDump(dump) {
     }
   };
 
+  /* سجل التغييرات للإضافة بس — الاسترجاع مابيمسحوش ومابيكتبش فيه من النسخة،
+     عشان يفضل أثر كامل لكل عملية حتى بعد الرجوع لنسخة قديمة. */
   const run = () => {
     [...TABLES].reverse().forEach((t) => {
+      if (APPEND_ONLY.has(t)) return;
       const live = columnsOf(t);
       if (!live.length) return;
       db.prepare(`DELETE FROM ${t}`).run();
     });
 
     TABLES.forEach((t) => {
+      if (APPEND_ONLY.has(t)) { summary.skipped.push(t); return; }
       const data = dump.tables[t];
       const live = columnsOf(t);
       if (!live.length) return;

@@ -156,6 +156,29 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS attendance_voids (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  checked_at TEXT,
+  method TEXT,
+  device TEXT,
+  ip TEXT,
+  note TEXT,
+  voided_at TEXT NOT NULL,
+  void_reason TEXT,
+  voided_by TEXT
+);
+CREATE TABLE IF NOT EXISTS letters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  lecture_id INTEGER,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT
+);
 CREATE TABLE IF NOT EXISTS device_locks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   device_key TEXT NOT NULL,
@@ -463,6 +486,21 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('lectures', 'level', 'TEXT');
   addColumn('lectures', 'department', 'TEXT');
   addColumn('students', 'level', 'INTEGER');
+  addColumn('sessions', 'hours', 'REAL NOT NULL DEFAULT 1');
+  addColumn('sessions', 'kind', "TEXT NOT NULL DEFAULT 'نظري'");
+  addColumn('lectures', 'warn1_pct', 'INTEGER');
+  addColumn('students', 'bound_device', 'TEXT');
+  try {
+    db.exec(`CREATE TRIGGER IF NOT EXISTS audit_append_only BEFORE DELETE ON audit
+      BEGIN SELECT RAISE(ABORT, 'سجل التغييرات للإضافة فقط'); END`);
+  } catch (e) { /* موجود */ }
+  addColumn('users', 'title', 'TEXT');
+  addColumn('users', 'department', 'TEXT');
+  addColumn('users', 'phone', 'TEXT');
+  addColumn('users', 'national_id_hash', 'TEXT');
+  addColumn('users', 'national_id_tail', 'TEXT');
+  addColumn('lectures', 'warn2_pct', 'INTEGER');
+  addColumn('lectures', 'deprive_pct', 'INTEGER');
 
   /* حد إنذار الغياب: ٣ افتراضيًا، وبيتغيّر من لوحة شئون الطلاب */
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('absence.threshold', '3')").run();

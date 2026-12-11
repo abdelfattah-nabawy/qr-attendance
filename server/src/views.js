@@ -60,6 +60,7 @@ function navFor(user) {
       ['/courses', 'courses', 'المواد'],
       ['/affairs', 'affairs', 'شئون الطلاب'],
       ['/admin/users', 'users', 'حسابات الموظفين'],
+      ['/admin/doctors', 'doctors', 'الدكاترة'],
       ['/admin/staff/import', 'import', 'استيراد حسابات'],
       ['/timetable', 'timetable', 'الجدول'],
       ['/stats', 'stats', 'الإحصائيات'],
@@ -75,7 +76,9 @@ function navFor(user) {
       ['/affairs/deprived', 'deprived', 'الحرمان'],
       ['/affairs/excuses', 'excuses', 'الأعذار'],
       ['/affairs/reports', 'reports', 'التقارير'],
+      ['/affairs/letters', 'letters', 'الخطابات'],
       ['/affairs/audit', 'audit', 'السجل'],
+      ['/admin/doctors', 'doctors', 'الدكاترة'],
       ['/courses', 'courses', 'المواد'],
       ['/stats', 'stats', 'الإحصائيات']
     ];
@@ -234,6 +237,13 @@ function dashboardPage({ user, stats, openSession, sessions, lectures, review, s
           <select name="lecture_id" required>${lectures.map((l) => `<option value="${l.id}">${esc(l.code)} — ${esc(l.name)}</option>`).join('')}</select></div>
         <div class="field"><label>عنوان المحاضرة</label><input name="title" placeholder="مثال: فسيولوجيا القلب — المحاضرة ٧" required></div>
         <div class="field"><label>القاعة</label><input name="hall" value="مدرج أ — الدور الثاني"></div>
+        <div class="field"><label>نوع المحاضرة</label>
+          <select name="kind">
+            <option value="نظري">نظري</option>
+            <option value="عملي">عملي</option>
+            <option value="إكلينيكي">إكلينيكي</option>
+          </select></div>
+        <div class="field"><label>عدد الساعات</label><input name="hours" type="number" min="0.5" max="12" step="0.5" value="1"></div>
         <div class="field"><label>نطاق GPS (متر)</label><input name="radius" type="number" min="20" step="10" value="150"></div>
         <div class="field" style="grid-column:1/-1"><button class="btn btn-p btn-lg" type="submit">${icon('play')}بدء الجلسة الآن</button>
           <span class="tiny muted" style="margin-inline-start:10px">تُغلق أي جلسة مفتوحة تلقائيًا.</span></div>
