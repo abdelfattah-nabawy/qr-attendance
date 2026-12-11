@@ -41,6 +41,18 @@ try { db.prepare("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NU
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn1_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS warn2_pct INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS deprive_pct INTEGER').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS bound_device TEXT').run(); } catch (e) { /* موجود */ }
+try {
+  db.prepare(`CREATE OR REPLACE FUNCTION audit_append_only() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'audit is append-only'; END; $$ LANGUAGE plpgsql`).run();
+  db.prepare('DROP TRIGGER IF EXISTS audit_no_delete ON audit').run();
+  db.prepare('CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit FOR EACH ROW EXECUTE FUNCTION audit_append_only()').run();
+} catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS title TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS national_id_hash TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS national_id_tail TEXT').run(); } catch (e) { /* موجود */ }
 try {
   db.prepare(`INSERT INTO lecture_teachers (lecture_id, user_id, is_primary, created_at, created_by)
     SELECT l.id, l.owner_user_id, 1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), 'system'

@@ -319,7 +319,81 @@ function staffImportPage({ user, preview = null, result = null, notice = null, e
   });
 }
 
+/* =======================================================================
+   شئون الطلاب: الخطابات الصادرة (إنذار / حرمان)
+   ======================================================================= */
+function affairsLettersPage({ user, rows = [], notice = null, error = null }) {
+  const KIND = { warn: 'إنذار بالغياب', deprive: 'حرمان من الامتحان' };
+  const body = rows.length ? rows.map((r) => `
+    <tr>
+      <td class="nowrap mono" dir="ltr">${esc(String(r.created_at || '').slice(0, 4))}-${esc(String(r.seq).padStart(4, '0'))}</td>
+      <td class="nowrap tiny">${esc(fmtDayShort(r.created_at))}</td>
+      <td><div class="cell-main">${esc(r.student_name || '—')}</div>
+        <div class="cell-sub num">${esc(r.student_id)}</div></td>
+      <td class="nowrap"><span class="badge ${r.kind === 'deprive' ? 'b-bad' : 'b-warn'}">${esc(KIND[r.kind] || r.kind)}</span></td>
+      <td class="tiny">${esc(r.note || '—')}</td>
+      <td class="nowrap"><a class="btn btn-o btn-sm" href="/affairs/letters/${r.id}.pdf" target="_blank">${icon('eye')}الخطاب</a></td>
+    </tr>`).join('') : `<tr><td colspan="6" class="muted">مفيش خطابات صادرة لسه.</td></tr>`;
+
+  return layout({
+    title: 'الخطابات', user, active: 'letters', wide: true,
+    body: `
+    <div class="page-head">
+      <div><h1>خطابات الإنذار والحرمان</h1>
+        <p class="muted small">كل خطاب بياخد رقم مسلسل وتاريخ، وبيتطبع للطالب وولي الأمر من غير نسب أو أسماء مواد.</p></div>
+    </div>
+    ${noticeBar(notice, error)}
+    <div class="card">
+      <div class="card-h"><h3>إصدار خطاب</h3></div>
+      <div class="card-b">
+        <form method="post" action="/affairs/students/__sid__/letter" id="letter-form" class="form-grid">
+          <div class="field"><label>رقم الطالب</label>
+            <input name="student_id" id="letter-sid" placeholder="20235001" required></div>
+          <div class="field"><label>نوع الخطاب</label>
+            <select name="kind">
+              <option value="warn">إنذار بالغياب</option>
+              <option value="deprive">حرمان من دخول الامتحان</option>
+            </select></div>
+          <div class="field"><label>اسم ولي الأمر (اختياري)</label>
+            <input name="guardian" placeholder="اسم ولي الأمر"></div>
+          <div class="field"><label>ملاحظة قصيرة (اختياري)</label>
+            <input name="note" placeholder="بدون نسب أو أسماء مواد"></div>
+          <div class="field"><label>&nbsp;</label>
+            <button class="btn btn-p" type="submit">${icon('check')}أصدر الخطاب</button></div>
+        </form>
+        <script>
+        (function () {
+          var form = document.getElementById('letter-form');
+          var sid = document.getElementById('letter-sid');
+          if (!form || !sid) return;
+          form.addEventListener('submit', function (ev) {
+            var v = (sid.value || '').trim();
+            if (!v) { ev.preventDefault(); return; }
+            form.action = '/affairs/students/' + encodeURIComponent(v) + '/letter';
+          });
+        })();
+        </script>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-h"><h3>الخطابات الصادرة</h3>
+        <div class="row" style="gap:8px">
+          <a class="btn btn-sm ${'btn-o'}" href="/affairs/letters?kind=warn">الإنذارات</a>
+          <a class="btn btn-sm btn-o" href="/affairs/letters?kind=deprive">الحرمان</a>
+          <a class="btn btn-sm btn-o" href="/affairs/letters">الكل</a>
+        </div>
+      </div>
+      <div class="card-b" style="overflow-x:auto">
+        <table class="table">
+          <thead><tr><th>الرقم</th><th>التاريخ</th><th>الطالب</th><th>النوع</th><th>ملاحظة</th><th></th></tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    </div>`
+  });
+}
+
 module.exports = {
   affairsExcusesPage, affairsAuditPage, affairsDeprivedPage, studentExcusesPage, staffImportPage,
-  STATUS_AR, STATUS_BADGE
+  affairsLettersPage, STATUS_AR, STATUS_BADGE
 };

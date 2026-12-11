@@ -122,10 +122,10 @@ async function main() {
   check('النوع والساعات اتحفظوا', kindsDb.map((k) => k.kind).join(',') === 'نظري,نظري,عملي' && Number(kindsDb[2].hours) === 3, kindsDb);
 
   /* مريم حاضرة النظري وغايبة العملي */
-  await faculty('/api/session/' + s1 + '/mark', { json: { studentId: '20235003' } });
-  await faculty('/api/session/' + s2 + '/mark', { json: { studentId: '20235003' } });
+  await faculty('/api/session/' + s1 + '/mark', { json: { studentId: '20235003', reason: 'تسجيل متأخر' } });
+  await faculty('/api/session/' + s2 + '/mark', { json: { studentId: '20235003', reason: 'تسجيل متأخر' } });
   /* يوسف حاضر الكل */
-  for (const sid of [s1, s2, s3]) await faculty('/api/session/' + sid + '/mark', { json: { studentId: '20235002' } });
+  for (const sid of [s1, s2, s3]) await faculty('/api/session/' + sid + '/mark', { json: { studentId: '20235002', reason: 'تسجيل متأخر' } });
   for (const sid of [s1, s2, s3]) await faculty('/api/session/' + sid + '/close', { json: {} });
 
   const ATT = require('../src/attendance');
@@ -168,6 +168,197 @@ async function main() {
   check('صفحة الطالب بتفتح', r.status === 200, r.status);
   check('وفيها المادة والنسبة والحالة', r.text.includes('NUR-401') && r.text.includes('منسحب'), r.text.includes('NUR-401'));
   check('وفيها نوع المحاضرة في التفصيل', r.text.includes('عملي') && r.text.includes('نظري'));
+
+  /* ---------- J) إدارة الدكاترة + كلمة المرور المؤقتة ---------- */
+  console.log('\nJ) إدارة الدكاترة');
+  const docClient = client();
+  const adminList = await admin('/courses');
+  check('صفحة المواد بتفتح للمدير', adminList.status === 200, adminList.status);
+
+  await admin('/lectures', { form: { code: 'MIC-202', name: 'ميكروبيولوجي', level: '1' } });
+  const courses = (await admin('/courses')).text;
+  const lecIds = [...courses.matchAll(/\/courses\/(\d+)\b/g)].map((m) => m[1]);
+  check('فيه مواد في النظام للاختبار', lecIds.length >= 2, lecIds.length);
+
+  r = await admin('/admin/doctors', {
+    form: {
+      name: 'د. آية مصطفى', username: 'aya.doc', title: 'مدرس', department: 'قسم التمريض الباطني',
+      nationalId: '28501151234567', email: 'aya.doc@example.edu', phone: '01001234567', courses: []
+    }
+  });
+  check('إنشاء دكتور رجّع صفحته', r.status === 200, r.status);
+  const pwMatch = r.text.match(/font-size:18px">([A-Z0-9]{8,12})</);
+  const tempPass = pwMatch ? pwMatch[1] : null;
+  check('كلمة مرور مؤقتة ظهرت مرة واحدة', !!tempPass, r.text.slice(0, 200));
+  check('وفيه الرتبة والقسم في الصفحة', r.text.includes('مدرس') && r.text.includes('قسم التمريض الباطني'));
+  check('والرقم القومي اتخزن آخره بس', r.text.includes('•••• 4567'));
+
+  r = await admin('/admin/doctors?q=آية');
+  check('الدكتور ظاهر في القايمة بالبحث', r.status === 200 && r.text.includes('aya.doc'), r.status);
+  const doctorRowId = (r.text.match(/\/admin\/doctors\/(\d+)/) || [])[1];
+  check('وليه رقم في القايمة', !!doctorRowId, doctorRowId);
+
+  // إسناد مادتين
+  r = await admin('/admin/doctors/' + doctorRowId, {
+    form: { name: 'د. آية مصطفى', title: 'أستاذ مساعد', department: 'قسم التمريض الباطني',
+      nationalId: '', email: 'aya.doc@example.edu', phone: '01001234567',
+      courses: [lecIds[0], lecIds[1]] }
+  });
+  check('حفظ التعديل رجّع للصفحة', r.status === 302 && String(r.location).includes('notice='), r.status);
+  const DOC = require('/tmp/repo/server/src/doctors');
+  const after = DOC.byId(Number(doctorRowId));
+  check('الرتبة اتعدلت', after.title === 'أستاذ مساعد', after.title);
+  const assigned = DOC.coursesOf(Number(doctorRowId));
+  check('اتسند لمادتين', assigned.length === 2, assigned.map((c) => c.code));
+
+  // إيقاف
+  r = await admin('/admin/doctors/' + doctorRowId + '/active', { form: { active: '0' } });
+  check('الإيقاف رجّع للقايمة', r.status === 302 && String(r.location).includes('notice='), r.status);
+  check('الحساب بقى موقوف', Number(DOC.byId(Number(doctorRowId)).active) === 0);
+  check('والمواد لسه مسندة (التاريخ محفوظ)', DOC.coursesOf(Number(doctorRowId)).length === 2);
+
+  const docLogin = client();
+  r = await docLogin('/login', { form: { username: 'aya.doc', password: tempPass, door: 'faculty' } });
+  check('الحساب الموقوف مش بيدخل', r.status === 403 || r.text.includes('موقوف'), r.status);
+
+  // تفعيل + أول دخول بكلمة المرور المؤقتة
+  await admin('/admin/doctors/' + doctorRowId + '/active', { form: { active: '1' } });
+  const docFirst = client();
+  r = await docFirst('/login', { form: { username: 'aya.doc', password: tempPass, door: 'faculty' } });
+  check('أول دخول بكلمة المرور المؤقتة بيروح لصفحة التغيير', r.status === 302 && r.location === '/password', r.location);
+  r = await docFirst('/sessions');
+  check('ومش قادر يفتح أي صفحة قبل التغيير', r.status === 302 && r.location === '/password', r.location + ' ' + r.status);
+  r = await docFirst('/password', { form: { current: tempPass, next: 'aya-new-pass-1', confirm: 'aya-new-pass-1' } });
+  check('تغيير كلمة المرور نجح', r.status === 302 && String(r.location).includes('saved=1'), r.location);
+  r = await docFirst('/sessions');
+  check('بعد التغيير بقى بيفتح صفحاته', r.status === 200, r.status);
+
+  const docOld = client();
+  r = await docOld('/login', { form: { username: 'aya.doc', password: tempPass, door: 'faculty' } });
+  check('كلمة المرور المؤقتة مابقتش تدخل', (r.status === 200 || r.status === 401) && r.text.includes('اسم المستخدم أو كلمة المرور غير صحيحة'), r.status);
+  const docNew = client();
+  r = await docNew('/login', { form: { username: 'aya.doc', password: 'aya-new-pass-1', door: 'faculty' } });
+  check('والجديدة بتدخل عادي', r.status === 302 && r.location !== '/password', r.location);
+
+  // نفس المسار لحساب شئون الطلاب من الاستيراد
+  const importRes = await admin('/admin/staff/import', {
+    form: { mode: 'commit', text: 'الاسم,اسم المستخدم,النوع\nأ. هدى,hodaa9,affairs' }
+  });
+  const affPw = (importRes.text.match(/dir="ltr">([A-Z0-9]{8,12})</) || [])[1];
+  check('الاستيراد ولّد كلمة مرور مؤقتة', !!affPw, importRes.status);
+  const affFirst = client();
+  r = await affFirst('/login', { form: { username: 'hodaa9', password: affPw, door: 'affairs' } });
+  check('حساب شئون من الاستيراد بيتطلب تغيير كلمة المرور', r.status === 302 && r.location === '/password', r.location);
+  r = await affFirst('/affairs');
+  check('ومش قادر يفتح شئون الطلاب قبل التغيير', r.status === 302 && r.location === '/password', r.location);
+
+  // شئون الطلاب بتشوف قايمة الدكاترة بس مش بتعدّل
+  const affView = client();
+  await affView('/login', { form: { username: 'hodaa9', password: affPw, door: 'affairs' } });
+  await affView('/password', { form: { current: affPw, next: 'hodaa-pass-2', confirm: 'hodaa-pass-2' } });
+  r = await affView('/admin/doctors');
+  check('شئون الطلاب بتفتح قايمة الدكاترة', r.status === 200 && r.text.includes('aya.doc'), r.status);
+  r = await affView('/admin/doctors/new');
+  check('بس مش بتفتح إضافة دكتور', r.status === 403, r.status);
+
+  /* ---------- D) كشف المحرومين PDF ---------- */
+  console.log('\nD) كشف المحرومين PDF');
+  r = await admin('/courses/' + lecture.id + '/deprived.pdf');
+  check('كشف المحرومين بيتولد', r.status === 200 && r.buf.slice(0, 4).toString() === '%PDF', r.status);
+  check('ونوعه PDF', String(r.headersType || '').includes('pdf') || r.buf.length > 1000, r.buf.length);
+  r = await faculty('/courses/' + lecture.id + '/deprived.pdf');
+  check('دكتور المادة بيفتح الكشف', r.status === 200 && r.buf.slice(0, 4).toString() === '%PDF', r.status);
+  await admin('/lectures', { form: { code: 'PHM-303', name: 'فارماكولوجي', level: '1' } });
+  const otherLec = db.prepare("SELECT * FROM lectures WHERE code = 'PHM-303'").get();
+  r = await docNew('/courses/' + otherLec.id + '/deprived.pdf');
+  check('دكتور مش مسند للمادة مابيفتحهاش', r.status === 403, r.status);
+
+  /* ---------- H) خطاب إنذار مرقّم ---------- */
+  console.log('\nH) خطاب الإنذار');
+  r = await affView('/affairs/students/20235003/letter', { form: { kind: 'warn', guardian: 'محمود السيد', note: 'يرجى المتابعة' } });
+  check('الخطاب اتصدر PDF', r.status === 200 && r.buf.slice(0, 4).toString() === '%PDF', r.status);
+  const LET = require('../src/letters');
+  const letters = LET.list({ studentId: '20235003' });
+  check('الخطاب اتسجل برقم مسلسل', letters.length === 1 && letters[0].seq === 1, letters.map((l) => l.seq));
+  check('والرقم بيتكتب بالشكل الصحيح', LET.letterNo(letters[0]) === `${LET.yearNow()}-0001`, LET.letterNo(letters[0]));
+  r = await affView('/affairs/letters');
+  check('صفحة الخطابات بتعرض الخطاب', r.status === 200 && r.text.includes(LET.letterNo(letters[0])), r.status);
+  r = await affView('/affairs/letters/' + letters[0].id + '.pdf');
+  check('والخطاب بيتحمّل تاني', r.status === 200 && r.buf.slice(0, 4).toString() === '%PDF', r.status);
+  r = await affView('/affairs/students/20235002/letter', { form: { kind: 'deprive', guardian: '', note: '' } });
+  const letters2 = LET.list({ studentId: '20235002' });
+  check('خطاب الحرمان بياخد رقم جديد', r.status === 200 && letters2[0].seq === 1 && letters2[0].kind === 'deprive', letters2[0] && letters2[0].seq);
+
+  /* ---------- E) تسجيل من جهاز المحاضر ---------- */
+  console.log('\nE) تسجيل من جهاز المحاضر (kiosk)');
+  const kioskSession = (await faculty('/sessions', { form: { lecture_id: String(lecture.id), title: 'كشوف سريعة', kind: 'نظري', hours: '2' } })).location.split('/session/')[1];
+  r = await faculty('/session/' + kioskSession + '/kiosk');
+  check('صفحة الكشوف بتفتح للمحاضر', r.status === 200 && r.text.includes('20235001'), r.status);
+  r = await faculty('/session/' + kioskSession + '/kiosk', { form: { action: 'all' } });
+  check('زر «الكل حاضر» سجّل الكشف كله', r.status === 302, r.status);
+  const kioskRows = db.prepare('SELECT student_id, method FROM attendance WHERE session_id = ?').all(kioskSession);
+  check('التلاتة اتسجلوا بطريقة kiosk', kioskRows.length === 3 && kioskRows.every((x) => x.method === 'kiosk'), kioskRows);
+  r = await faculty('/session/' + kioskSession + '/kiosk', { form: { students: ['20235001', '20235002'] } });
+  check('إلغاء اختيار طالب شاله', db.prepare('SELECT COUNT(*) n FROM attendance WHERE session_id = ?').get(kioskSession).n === 2, r.status);
+  r = await affView('/session/' + kioskSession + '/kiosk');
+  check('شئون الطلاب مابيسجلوش من هنا', r.status === 403, r.status);
+
+  /* ---------- F) ربط الجهاز ---------- */
+  console.log('\nF) ربط الجهاز بحساب الطالب');
+  const kioskSession2 = (await faculty('/sessions', { form: { lecture_id: String(lecture.id), title: 'جلسة تانية', kind: 'نظري', hours: '1' } })).location.split('/session/')[1];
+  const qr1 = await faculty('/api/session/' + kioskSession2 + '/qr');
+  const token1 = JSON.parse(qr1.text).token;
+  const stuDev = client();
+  await stuDev('/student/login', { form: { academic_number: '20235001', national_id: '30101010000011' } });
+  let hs = await stuDev('/api/handshake', { json: { token: token1, device: 'DEV-V8', fp: 'fp-one' } });
+  let ci = await stuDev('/api/checkin', { json: { ticket: hs.text ? JSON.parse(hs.text).ticket : null, device: 'DEV-V8', fp: 'fp-one' } });
+  check('أول تسجيل بيربط الجهاز', ci.status === 200 && JSON.parse(ci.text).ok === true, ci.text.slice(0, 120));
+  check('الربط اتخزن على حساب الطالب',
+    !!db.prepare('SELECT bound_device FROM students WHERE id = ?').get('20235001').bound_device);
+
+  const kioskSession3 = (await faculty('/sessions', { form: { lecture_id: String(lecture.id), title: 'جلسة تالتة', kind: 'نظري', hours: '1' } })).location.split('/session/')[1];
+  const qr2 = await faculty('/api/session/' + kioskSession3 + '/qr');
+  const token2 = JSON.parse(qr2.text).token;
+  hs = await stuDev('/api/handshake', { json: { token: token2, device: 'DEV-V8', fp: 'fp-two' } });
+  ci = await stuDev('/api/checkin', { json: { ticket: JSON.parse(hs.text).ticket, device: 'DEV-V8', fp: 'fp-two' } });
+  check('جهاز تاني لنفس الطالب بيترفض', ci.status === 403 && JSON.parse(ci.text).reason === 'device_bound', ci.text.slice(0, 160));
+  check('ورسالة الرفض عربية وواضحة', JSON.parse(ci.text).error.includes('مربوط بجهاز تاني'), JSON.parse(ci.text).error);
+  r = await affView('/affairs/students/20235001/device', { form: { action: 'release' } });
+  check('شئون الطلاب بيفكّوا الربط', r.status === 302 && !db.prepare('SELECT bound_device FROM students WHERE id = ?').get('20235001').bound_device, r.status);
+  hs = await stuDev('/api/handshake', { json: { token: token2, device: 'DEV-V8', fp: 'fp-two' } });
+  ci = await stuDev('/api/checkin', { json: { ticket: JSON.parse(hs.text).ticket, device: 'DEV-V8', fp: 'fp-two' } });
+  check('بعد فكّ الربط الجهاز التاني بيسجل', ci.status === 200 && JSON.parse(ci.text).ok === true, ci.text.slice(0, 140));
+
+  /* ---------- I) تقوية السجل ---------- */
+  console.log('\nI) تقوية السجل (void + نافذة ٤٨ ساعة + منع الحذف)');
+  const markTarget = '20235002';
+  r = await faculty('/api/session/' + kioskSession + '/mark/' + markTarget, { method: 'DELETE' });
+  check('إلغاء الحضور من غير سبب بيترفض', r.status === 400 && JSON.parse(r.text).reason === 'reason_required', r.text.slice(0, 120));
+  r = await faculty('/api/session/' + kioskSession + '/mark/' + markTarget, { method: 'DELETE', json: { reason: 'تسجيل بالغلط' } });
+  check('بسبب بيتلغي', r.status === 200 && JSON.parse(r.text).voided === true, r.text.slice(0, 140));
+  const voids = db.prepare('SELECT * FROM attendance_voids WHERE session_id = ?').all(kioskSession);
+  check('والتسجيل بيتحفظ في سجل الإلغاءات بسبب', voids.length === 1 && voids[0].void_reason === 'تسجيل بالغلط', voids.length);
+  check('والتسجيل اتشال من الحضور', db.prepare('SELECT COUNT(*) n FROM attendance WHERE session_id = ? AND student_id = ?')
+    .get(kioskSession, markTarget).n === 0);
+
+  /* نافذة ٤٨ ساعة على الجلسة المقفولة (كتابة مباشرة — القاعدة في الاختبار للقراءة بس) */
+  const wdb = pg.pgEnabled ? db : new (require('better-sqlite3'))(DB);
+  wdb.prepare("UPDATE sessions SET status = 'closed', closed_at = ? WHERE id = ?")
+    .run(new Date(Date.now() - 3 * 864e5).toISOString(), kioskSession);
+  r = await faculty('/api/session/' + kioskSession + '/mark', { json: { studentId: markTarget, reason: 'نسيان' } });
+  check('تعديل جلسة مقفولة من ٣ أيام بيترفض', r.status === 409 && JSON.parse(r.text).reason === 'closed_window', r.text.slice(0, 160));
+  wdb.prepare("UPDATE sessions SET closed_at = ? WHERE id = ?").run(new Date(Date.now() - 2 * 36e5).toISOString(), kioskSession);
+  r = await faculty('/api/session/' + kioskSession + '/mark', { json: { studentId: markTarget } });
+  check('جلسة مقفولة من ساعتين محتاجة سبب', r.status === 400 && JSON.parse(r.text).reason === 'reason_required', r.text.slice(0, 140));
+  r = await faculty('/api/session/' + kioskSession + '/mark', { json: { studentId: markTarget, reason: 'اتأخر في التسجيل' } });
+  check('وبسبب بيتسجل التعديل', r.status === 200 && JSON.parse(r.text).ok === true, r.text.slice(0, 140));
+  const auditRow = db.prepare("SELECT * FROM audit WHERE action = 'attendance.manual' ORDER BY id DESC LIMIT 1").get();
+  check('والسبب متسجل في السجل', auditRow && String(auditRow.detail).includes('اتأخر في التسجيل'), auditRow && auditRow.detail);
+
+  let deleteBlocked = false;
+  try { db.prepare('DELETE FROM audit WHERE id = ?').run(auditRow.id); } catch (e) { deleteBlocked = true; }
+  check('سجل التغييرات مابيتحذفش منه', deleteBlocked);
+  check('والسجل لسه فيه الصف', !!db.prepare('SELECT id FROM audit WHERE id = ?').get(auditRow.id));
 
   try { server.kill('SIGTERM'); } catch (e) {}
   await sleep(200);

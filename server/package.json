@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/v7.js",
+    "test": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/v7.js && node test/v8.js",
     "test:affairs": "node test/affairs.js",
     "test:upgrade": "node test/upgrade.js",
     "test:all": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/upgrade.js",
@@ -18,6 +18,7 @@
     "shots:v4": "node test/shots-v4.js",
     "test:roster": "node test/roster-import.js",
     "test:v6": "node test/v6.js && node test/v7.js",
+    "test:v8": "node test/v8.js",
     "shots:v6": "node test/shots-v6.js"
   },
   "engines": {

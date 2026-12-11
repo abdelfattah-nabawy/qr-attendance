@@ -432,4 +432,129 @@ async function courseSheet({ lecture, report, owner }) {
   return Buffer.from(await doc.save());
 }
 
-module.exports = { sessionSheet, courseSheet, fmtDate, fmtTime, fmtShort };
+/* =======================================================================
+   كشف المحرومين لمادة — جاهز للتوقيع
+   ======================================================================= */
+const STATUS_LABEL = { ok: 'منتظم', warn1: 'إنذار أول', warn2: 'إنذار تاني', deprived: 'محروم', withdrawn: 'منسحب (W)' };
+const STATUS_REASON = {
+  warn1: 'تجاوز حد الإنذار الأول',
+  warn2: 'تجاوز حد الإنذار التاني',
+  deprived: 'تجاوز حد الحرمان',
+  withdrawn: 'تجاوز حد الحرمان بعذر مقبول (منسحب)'
+};
+
+async function deprivedSheet({ lecture, report, owner, kind = null }) {
+  const { doc, fonts } = await makeDoc('كشف المحرومين');
+  const sheet = new Sheet(doc, fonts, {
+    org: 'كلية التمريض', subtitle: 'حضور — نظام تسجيل حضور المحاضرات', title: 'كشف المحرومين'
+  });
+  sheet.title('كشف المحرومين والإنذارات', `${lecture.code} — ${lecture.name}`);
+
+  const list = report.students
+    .filter((s) => s.status && s.status !== 'ok')
+    .sort((a, b) => (b.rawAbsencePct || b.absencePct) - (a.rawAbsencePct || a.absencePct));
+
+  sheet.fields([
+    ['المادة', lecture.name],
+    ['الكود', lecture.code],
+    ['الفرقة', lecture.level ? String(lecture.level) : '—'],
+    ['عضو هيئة التدريس', owner || lecture.lecturer || '—'],
+    ['نوع المحاضرة', kind || 'كل الأنواع'],
+    ['عتبات اللائحة', `${report.thresholds.warn1}% / ${report.thresholds.warn2}% / ${report.thresholds.deprive}%`],
+    ['عدد الحالات', String(list.length)],
+    ['تاريخ الكشف', fmtDate(new Date().toISOString())]
+  ], 2);
+
+  const rows = list.map((s, i) => [
+    { text: String(i + 1), align: 'center' },
+    { text: s.id },
+    s.name,
+    { text: String(s.hours ? s.hours.counted : s.counted), align: 'center' },
+    { text: String(s.absenceDates.length ? s.hours && s.hours.absentHours != null ? s.hours.absentHours : s.absent : 0), align: 'center', warn: true },
+    { text: s.absenceDates.map(fmtShort).join(' · ') || '—' },
+    { text: (s.hours && s.hours.absencePct != null ? s.hours.absencePct : s.absencePct) + '%', align: 'center', warn: true },
+    { text: STATUS_REASON[s.status] || STATUS_LABEL[s.status] || s.status, warn: s.status === 'deprived' || s.status === 'withdrawn' }
+  ]);
+
+  sheet.table([
+    { label: 'م', width: 24, align: 'center' },
+    { label: 'رقم الجلوس', width: 78, align: 'center' },
+    { label: 'اسم الطالب', width: 130 },
+    { label: 'الساعات المحسوبة', width: 58, align: 'center' },
+    { label: 'ساعات الغياب', width: 52, align: 'center' },
+    { label: 'تواريخ الغياب', width: 120 },
+    { label: 'النسبة', width: 44, align: 'center' },
+    { label: 'السبب', width: 78 }
+  ], rows, { emptyText: 'مفيش حالات حرمان أو إنذار في المادة دي.' });
+
+  sheet.y -= 4;
+  drawText(sheet.page, fonts.regular,
+    'الغياب المعذور بعذر مقبول مش محسوب في النسبة. لو الغياب الأصلي عدّى حد الحرمان والطالب معاه عذر مقبول بتتحول الحالة لمنسحب (W).', {
+      x: MARGIN, y: sheet.y - 10, width: CONTENT_W, size: 8.5, color: MUTED
+    });
+  sheet.y -= 20;
+
+  sheet.signatures(['عضو هيئة التدريس', 'رئيس القسم', 'شئون الطلاب', 'اعتماد العميد']);
+  sheet.footer();
+  return Buffer.from(await doc.save());
+}
+
+/* =======================================================================
+   خطاب إنذار للطالب وولي الأمر — مرقّم ومؤرّخ، من غير نسب أو أسماء مواد
+   ======================================================================= */
+async function warningLetter({ student, letterNo, kind = 'warn', note = null, guardian = null }) {
+  const { doc, fonts } = await makeDoc('خطاب إنذار');
+  const sheet = new Sheet(doc, fonts, {
+    org: 'كلية التمريض', subtitle: 'شئون الطلاب', title: 'خطاب إنذار'
+  });
+
+  const title = kind === 'deprive' ? 'خطاب حرمان من دخول الامتحان' : 'خطاب إنذار بالغياب';
+  sheet.title(title, `رقم ${letterNo}`);
+
+  sheet.fields([
+    ['التاريخ', fmtDate(new Date().toISOString())],
+    ['رقم الخطاب', String(letterNo)],
+    ['اسم الطالب', student.name],
+    ['رقم الجلوس', student.id],
+    ['الفرقة', student.group_name || (student.level ? String(student.level) : '—')],
+    ['ولي الأمر', guardian || '—']
+  ], 2);
+
+  const body = kind === 'deprive'
+    ? [
+      `تحية طيبة، وبعد،`,
+      `بالإشارة إلى لائحة الدراسة والامتحانات، تبيّن أن الطالب/الطالبة المذكور/المذكورة أعلاه تجاوز الحد المسموح به للغياب في أحد المقررات الدراسية،`,
+      `وعليه تقرر حرمانه/حرمانها من دخول امتحان المقرر، مع حفظ حقه في التظلم أمام شئون الطلاب خلال المدة المقررة.`,
+      `نرجو من ولي الأمر متابعة الأمر مع الكلية في أقرب وقت.`
+    ]
+    : [
+      `تحية طيبة، وبعد،`,
+      `بالإشارة إلى لائحة الدراسة والامتحانات، تبيّن أن الطالب/الطالبة المذكور/المذكورة أعلاه اقترب/اقتربت من الحد المسموح به للغياب في أحد المقررات الدراسية.`,
+      `نرجو من ولي الأمر متابعة انتظام الطالب/الطالبة في المحاضرات حفاظًا على موقفه الدراسي.`,
+      `هذا إنذار رسمي، ويُعد إخطارًا مسبقًا قبل اتخاذ إجراء الحرمان.`
+    ];
+
+  sheet.y -= 6;
+  body.forEach((line) => {
+    if (sheet.y - 30 < MARGIN + 60) sheet.addPage(true);
+    drawText(sheet.page, fonts.regular, line, { x: MARGIN, y: sheet.y - 12, width: CONTENT_W, size: 11 });
+    sheet.y -= 22;
+  });
+
+  if (note) {
+    sheet.y -= 6;
+    drawText(sheet.page, fonts.bold, 'ملاحظة:', { x: MARGIN, y: sheet.y - 12, width: CONTENT_W, size: 10, color: MUTED });
+    sheet.y -= 18;
+    drawText(sheet.page, fonts.regular, note, { x: MARGIN, y: sheet.y - 12, width: CONTENT_W, size: 10.5 });
+    sheet.y -= 24;
+  }
+
+  sheet.y -= 10;
+  drawText(sheet.page, fonts.regular, 'وتفضلوا بقبول فائق الاحترام.', { x: MARGIN, y: sheet.y - 12, width: CONTENT_W, size: 11 });
+  sheet.y -= 24;
+  sheet.signatures(['شئون الطلاب', 'عميد الكلية']);
+  sheet.footer();
+  return Buffer.from(await doc.save());
+}
+
+module.exports = { sessionSheet, courseSheet, deprivedSheet, warningLetter, fmtDate, fmtTime, fmtShort };

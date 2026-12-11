@@ -39,6 +39,7 @@ function sessionPage({ user, session, lecture, totals }) {
       </div>
       <div class="row" style="gap:8px">
         <a class="btn btn-o" href="/session/${session.id}/screen" target="_blank">${icon('screen')}شاشة العرض</a>
+        <a class="btn btn-o" href="/session/${session.id}/kiosk">${icon('check')}تسجيل من جهاز المحاضر</a>
         <a class="btn btn-o" href="/session/${session.id}/export.csv">${icon('down')}CSV</a>
         ${session.status === 'open' ? `<button class="btn btn-d" data-act="close">${icon('stop')}إنهاء الجلسة</button>` : ''}
       </div>
@@ -163,4 +164,56 @@ function checkinPage({ token, student }) {
 </body></html>`;
 }
 
-module.exports = { sessionPage, screenPage, checkinPage, statsHtml };
+/* =======================================================================
+   كشوف الحضور من جهاز المحاضر (kiosk): قايمة الطلاب وتسجيل بضغطة
+   ======================================================================= */
+function kioskPage({ user, session, lecture, roster, present, notice = null, error = null }) {
+  const marked = new Set(present);
+  const rows = roster.map((st, i) => `
+    <tr class="${marked.has(st.id) ? 'row-on' : ''}">
+      <td class="num">${i + 1}</td>
+      <td><label class="chk" style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" name="students" value="${esc(st.id)}"${marked.has(st.id) ? ' checked' : ''}>
+        <span class="cell-main">${esc(st.name)}</span>
+      </label>
+      <div class="cell-sub num">${esc(st.id)}</div></td>
+      <td class="tiny">${esc(st.group_name || '—')}</td>
+      <td class="nowrap">${marked.has(st.id) ? '<span class="badge b-ok">مسجّل</span>' : '<span class="badge b-mute">غائب</span>'}</td>
+    </tr>`).join('');
+
+  return layout({
+    title: 'تسجيل من جهاز المحاضر', user, active: 'sessions', wide: true,
+    body: `
+    <div class="page-head">
+      <div><h1>تسجيل الحضور من جهاز المحاضر</h1>
+        <p class="muted small">${esc(lecture ? lecture.code + ' — ' + lecture.name : session.title)} ·
+          ${esc(session.hall || '')} · ${esc(fmtDate(session.opened_at))} ${esc(fmtTime(session.opened_at))}</p></div>
+      <div class="row" style="gap:8px">
+        <a class="btn btn-o" href="/session/${session.id}">رجوع للجلسة</a>
+      </div>
+    </div>
+    ${notice ? `<div class="alert ok">${esc(notice)}</div>` : ''}${error ? `<div class="alert bad">${esc(error)}</div>` : ''}
+    <div class="card">
+      <div class="card-h"><h3>${marked.size} من ${roster.length} حاضر</h3>
+        <form method="post" action="/session/${session.id}/kiosk" style="display:inline">
+          <input type="hidden" name="action" value="all">
+          <button class="btn btn-p btn-sm">الكل حاضر</button>
+        </form>
+      </div>
+      <form method="post" action="/session/${session.id}/kiosk">
+        <div class="card-b" style="overflow-x:auto;max-height:70vh">
+          <table class="table">
+            <thead><tr><th>م</th><th>الطالب</th><th>المجموعة</th><th>الحالة</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="4" class="muted">كشف المادة فاضي — ضيف طلاب الأول.</td></tr>'}</tbody>
+          </table>
+        </div>
+        <div class="card-b row" style="gap:10px">
+          <button class="btn btn-p">${icon('check')}احفظ المسجّلين</button>
+          <span class="tiny muted">المسجّل من هنا بيتسجل باسمك كتسجيل من جهاز المحاضر.</span>
+        </div>
+      </form>
+    </div>`
+  });
+}
+
+module.exports = { sessionPage, screenPage, checkinPage, statsHtml, kioskPage };
