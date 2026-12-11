@@ -59,7 +59,6 @@ const NATIONAL_ID_MODE = idModeRaw === 'full' || storeFullFlag ? 'full' : 'last4
 /* ---------- الحسابات التجريبية (حسابات دخول جاهزة للتجربة) ---------- */
 const flag = (v, dflt) => (v === undefined || v === '' ? dflt : /^(1|true|yes|on)$/i.test(String(v)));
 const SEED_DEMO_ACCOUNTS = flag(env.SEED_DEMO_ACCOUNTS, true);
-const DEMO_URL = String(env.DEMO_URL || 'https://abdelfattah-nabawy.github.io/qr-attendance/');
 
 /* ---------- قاعدة البيانات ---------- */
 const DATABASE_URL = String(env.DATABASE_URL || '').trim();
@@ -102,7 +101,6 @@ const config = {
   hallLat: Number(env.HALL_LAT || 30.5566),
   hallLng: Number(env.HALL_LNG || 31.0106),
   seedDemoAccounts: SEED_DEMO_ACCOUNTS,
-  demoUrl: DEMO_URL,
   adminUsername: String(env.ADMIN_USERNAME || 'admin'),
   adminPassword: String(env.ADMIN_PASSWORD || ''),
   selfSignup: SELF_SIGNUP,

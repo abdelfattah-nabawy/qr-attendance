@@ -124,7 +124,7 @@ async function main() {
   check('فيها بوابة عضو هيئة التدريس', r.text.includes('عضو هيئة التدريس') && r.text.includes('/login?role=faculty'));
   check('فيها بوابة الطالب', r.text.includes('/student/login'));
   check('فيها دخول المدير (مخفي شوية)', r.text.includes('دخول مدير النظام') && r.text.includes('/login?role=admin'));
-  check('فيها رابط النسخة التجريبية', r.text.includes('نسخة تجريبية') && r.text.includes('github.io/qr-attendance'));
+  check('مفيش أي رابط GitHub في الصفحة', !/github|gitlab/i.test(r.text), (r.text.match(/github[^"'<> ]*/gi) || []).slice(0, 5));
   check('مفيش دخول تلقائي ولا بيانات على الصفحة', !r.text.includes('لوحة التحكم') && !r.text.includes('جلسة مفتوحة'));
 
   r = await anon('/login?role=affairs');

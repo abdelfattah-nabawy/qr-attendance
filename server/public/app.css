@@ -337,10 +337,6 @@ code{background:#f1f5f9;border:1px solid var(--line);border-radius:6px;padding:1
 .land-body{min-height:100vh;display:flex;justify-content:center;padding:0}
 .land{width:min(1080px,100%);padding:22px 20px 34px;display:flex;flex-direction:column;min-height:100vh}
 .land-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.demo-link{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--muted);
-  padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:#fff}
-.demo-link svg{width:15px;height:15px}
-.demo-link:hover{color:var(--ink);border-color:var(--line2)}
 .land-main{flex:1;display:flex;flex-direction:column;justify-content:center;padding:38px 0}
 .land-hero{text-align:center;margin-bottom:32px}
 .land-hero h1{font-size:46px;letter-spacing:-.02em;color:var(--ink)}

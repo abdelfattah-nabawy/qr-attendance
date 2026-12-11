@@ -48,9 +48,6 @@ services:
       # حسابات التجربة (123456789) — تظهر في اللوحة بشارة «تجريبي» وتتحذف بضغطة
       - key: SEED_DEMO_ACCOUNTS
         value: "1"
-      # رابط النسخة التجريبية الثابتة (زر «نسخة تجريبية» في صفحة البداية)
-      - key: DEMO_URL
-        value: https://abdelfattah-nabawy.github.io/qr-attendance/
       # التسجيل الذاتي بالبريد مغلق: الحسابات من كشف الكلية
       - key: SELF_SIGNUP
         value: "0"

@@ -128,7 +128,7 @@ const DOORS = [
   }
 ];
 
-function landingPage({ demoUrl }) {
+function landingPage() {
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -143,7 +143,6 @@ function landingPage({ demoUrl }) {
 <div class="land">
   <header class="land-top">
     <div class="brand"><span class="brand-mark">${icon('qr')}</span><span>حضور<small>HUDOOR · ATTENDANCE</small></span></div>
-    <a class="demo-link" href="${esc(demoUrl)}" target="_blank" rel="noopener">${icon('eye')}نسخة تجريبية</a>
   </header>
 
   <main class="land-main">

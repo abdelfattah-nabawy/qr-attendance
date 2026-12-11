@@ -164,7 +164,7 @@ app.use('/api/', (req, res, next) => {
 app.get('/', (req, res) => {
   if (req.user) return res.redirect(panelFor(req.user));
   if (req.student) return res.redirect('/me');
-  res.send(V.landingPage({ demoUrl: config.demoUrl }));
+  res.send(V.landingPage());
 });
 
 const DOORS = ['admin', 'affairs', 'faculty'];
