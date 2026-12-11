@@ -20,7 +20,11 @@ const audit = require('./audit');
 const DEFAULT_HOURS = 24;
 const nowIso = () => new Date().toISOString();
 
-const hashToken = (raw) => crypto.createHmac('sha256', config.appSecret).update('setup:' + String(raw)).digest('hex');
+/**
+ * التوكن ١٩٢ بت عشوائي، فالهاش السريع (SHA-256) كافي ومش محتاج مفتاح التطبيق —
+ * وده اللي بيخلّي السكربت يقدر يولّد رابط من غير ما يعرف APP_SECRET.
+ */
+const hashToken = (raw) => crypto.createHash('sha256').update('setup:' + String(raw)).digest('hex');
 
 function publicBase() {
   return String(config.publicUrl || '').replace(/\/+$/, '');
