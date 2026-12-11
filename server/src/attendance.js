@@ -1,0 +1,275 @@
+'use strict';
+/**
+ * قراءة الحضور + إنذارات الغياب.
+ *
+ * كل الدوال هنا قراءة فقط — مفيش أي كتابة على الحضور. التسجيل والتعديل والحذف
+ * لصاحب الجلسة (عضو هيئة التدريس) أو المدير، وشئون الطلاب بيقروا من هنا بس.
+ *
+ * حساب الغياب:
+ *   الغياب في مادة = جلسة «منتهية» للمادة، والطالب مربوط بالمادة (enrollments)، ومفيش
+ *   صف حضور له فيها. الجلسة المفتوحة ما بتتحسبش عشان لسه ممكن يسجّل فيها.
+ *   المواد اللي ملهاش كشف مرفوع ما بيطلعش لها إنذارات (مفيش قائمة طلاب مرجعية).
+ */
+const { db } = require('./db');
+const audit = require('./audit');
+
+const THRESHOLD_KEY = 'absence.threshold';
+const DEFAULT_THRESHOLD = 3;
+const MIN_THRESHOLD = 1;
+const MAX_THRESHOLD = 30;
+
+/* ---------- حد الإنذار ---------- */
+function threshold() {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(THRESHOLD_KEY);
+  const n = Number(row && row.value);
+  return Number.isInteger(n) && n >= MIN_THRESHOLD && n <= MAX_THRESHOLD ? n : DEFAULT_THRESHOLD;
+}
+
+function setThreshold(value, actor) {
+  const n = Number(String(value == null ? '' : value).trim());
+  if (!Number.isInteger(n) || n < MIN_THRESHOLD || n > MAX_THRESHOLD) {
+    return { ok: false, error: `حد الإنذار لازم يكون رقمًا صحيحًا من ${MIN_THRESHOLD} إلى ${MAX_THRESHOLD}.` };
+  }
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(THRESHOLD_KEY, String(n));
+  audit.log(db, actor, 'absence.threshold', String(n));
+  return { ok: true, value: n };
+}
+
+/* ---------- المواد ---------- */
+function lectureList() {
+  return db.prepare(`SELECT l.*, u.name AS owner_name,
+      (SELECT COUNT(*) FROM enrollments e WHERE e.lecture_id = l.id) AS roster_count,
+      (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id) AS sessions_count,
+      (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id AND s.status = 'closed') AS closed_count
+    FROM lectures l LEFT JOIN users u ON u.id = l.owner_user_id
+    ORDER BY l.code`).all();
+}
+
+function getLecture(id) {
+  return db.prepare('SELECT * FROM lectures WHERE id = ?').get(Number(id));
+}
+
+/* ---------- قائمة طلاب الجلسة ---------- */
+/**
+ * طلاب الجلسة = كشف المادة. لو المادة لسه ملهاش كشف، بنرجع كل الطلاب المفعّلين
+ * (زي تصدير الجلسة القديم) ونعلّم إن ده مش كشف مادة.
+ */
+function sessionRoster(session) {
+  const enrolled = session.lecture_id ? db.prepare(`SELECT s.id, s.name, COALESCE(e.group_name, s.group_name) AS group_name
+      FROM enrollments e JOIN students s ON s.id = e.student_id
+      WHERE e.lecture_id = ? AND s.active = 1
+      ORDER BY group_name, s.name`).all(session.lecture_id) : [];
+  if (enrolled.length) return { students: enrolled, enrolled: true };
+  return {
+    students: db.prepare("SELECT id, name, group_name FROM students WHERE active = 1 ORDER BY group_name, name").all(),
+    enrolled: false
+  };
+}
+
+/* ---------- قائمة الجلسات (شئون الطلاب) ---------- */
+function sessionsOverview({ lecture = null, status = '', q = '', limit = 200 } = {}) {
+  let sql = `SELECT s.*, l.code AS lecture_code, l.name AS lecture_name, u.name AS owner_name,
+      (SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id) AS present,
+      (SELECT COUNT(*) FROM enrollments e WHERE e.lecture_id = s.lecture_id) AS roster_count,
+      (SELECT COUNT(*) FROM attendance a JOIN enrollments e ON e.student_id = a.student_id AND e.lecture_id = s.lecture_id
+        WHERE a.session_id = s.id) AS enrolled_present
+    FROM sessions s
+    LEFT JOIN lectures l ON l.id = s.lecture_id
+    LEFT JOIN users u ON u.id = s.created_by
+    WHERE 1=1`;
+  const params = [];
+  if (lecture) { sql += ' AND s.lecture_id = ?'; params.push(Number(lecture)); }
+  if (status === 'open' || status === 'closed') { sql += ' AND s.status = ?'; params.push(status); }
+  if (q) { sql += ' AND (s.title LIKE ? OR s.hall LIKE ? OR l.code LIKE ?)'; params.push('%' + q + '%', '%' + q + '%', '%' + q + '%'); }
+  sql += ' ORDER BY s.opened_at DESC LIMIT ?';
+  params.push(limit);
+
+  const activeTotal = db.prepare('SELECT COUNT(*) n FROM students WHERE active = 1').get().n;
+  const rows = db.prepare(sql).all(...params);
+  rows.forEach((s) => {
+    s.roster = s.roster_count > 0;
+    s.total = s.roster ? s.roster_count : activeTotal;
+    s.absent = s.roster
+      ? Math.max(0, s.roster_count - s.enrolled_present)
+      : Math.max(0, activeTotal - s.present);
+  });
+  return rows;
+}
+
+function overviewStats(rows) {
+  const open = rows.filter((r) => r.status === 'open').length;
+  return { sessions: rows.length, open, closed: rows.length - open };
+}
+
+/* ---------- حضور جلسة واحدة بالتفصيل ---------- */
+function sessionDetail(sessionId) {
+  const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(String(sessionId || ''));
+  if (!session) return null;
+  const lecture = session.lecture_id ? getLecture(session.lecture_id) : null;
+  const owner = session.created_by ? db.prepare('SELECT name FROM users WHERE id = ?').get(session.created_by) : null;
+  const roster = sessionRoster(session);
+
+  const records = db.prepare(`SELECT a.student_id, a.checked_at, a.method, a.flag, a.distance, a.device, a.note,
+      s.name, s.group_name
+    FROM attendance a JOIN students s ON s.id = a.student_id
+    WHERE a.session_id = ? ORDER BY a.checked_at DESC`).all(session.id);
+
+  const presentIds = new Set(records.map((r) => r.student_id));
+  const rosterIds = new Set(roster.students.map((s) => s.id));
+  const absent = roster.students.filter((s) => !presentIds.has(s.id));
+  const present = roster.students.filter((s) => presentIds.has(s.id))
+    .map((s) => ({ ...s, record: records.find((r) => r.student_id === s.id) }));
+  // حضور طلاب مش في كشف المادة (اتسجلوا قبل ما الكشف يترفع، أو كشف ناقص)
+  const outside = records.filter((r) => !rosterIds.has(r.student_id));
+
+  return {
+    session, lecture, owner,
+    roster,
+    present, absent, outside,
+    totals: {
+      total: roster.students.length,
+      present: present.length,
+      absent: absent.length,
+      outside: outside.length,
+      pct: roster.students.length ? Math.round((present.length / roster.students.length) * 100) : 0
+    }
+  };
+}
+
+/* ---------- الغياب ---------- */
+function absenceRows(lectureId, min) {
+  const rows = db.prepare(`SELECT e.student_id, s.name, COALESCE(e.group_name, s.group_name) AS group_name,
+      COUNT(*) AS absences, GROUP_CONCAT(sess.opened_at) AS dates
+    FROM enrollments e
+    JOIN students s ON s.id = e.student_id
+    JOIN sessions sess ON sess.lecture_id = e.lecture_id AND sess.status = 'closed'
+    LEFT JOIN attendance a ON a.session_id = sess.id AND a.student_id = e.student_id
+    WHERE e.lecture_id = ? AND s.active = 1 AND a.id IS NULL
+    GROUP BY e.student_id
+    HAVING COUNT(*) >= ?
+    ORDER BY absences DESC, s.name`).all(Number(lectureId), min);
+
+  const issued = new Map(db.prepare('SELECT * FROM absence_warnings WHERE lecture_id = ?').all(Number(lectureId))
+    .map((w) => [w.student_id, w]));
+
+  return rows.map((r) => {
+    const w = issued.get(r.student_id);
+    return {
+      ...r,
+      dates: String(r.dates || '').split(',').filter(Boolean).sort(),
+      issued_at: w ? w.issued_at : null,
+      issued_by: w ? w.issued_by : null
+    };
+  });
+}
+
+/**
+ * تقرير الإنذارات: مادة مادة، الطلاب اللي وصلوا الحد أو عدّوه.
+ * بيتحسب لحظيًا، فأي غياب جديد بيظهر على طول، وأي حضور اتسجل بيرجّع الطالب تحت الحد.
+ */
+function report({ lecture = null, min = null } = {}) {
+  const limit = min == null ? threshold() : Number(min);
+  const lectures = lecture
+    ? [getLecture(lecture)].filter(Boolean)
+    : lectureList();
+  const groups = [];
+  lectures.forEach((l) => {
+    if (!l.roster_count) {
+      groups.push({ lecture: l, students: [], skipped: true, closedSessions: l.closed_count || 0 });
+      return;
+    }
+    const students = absenceRows(l.id, limit);
+    groups.push({ lecture: l, students, skipped: false, closedSessions: l.closed_count || 0 });
+  });
+  const total = groups.reduce((n, g) => n + g.students.length, 0);
+  const issued = groups.reduce((n, g) => n + g.students.filter((s) => s.issued_at).length, 0);
+  return { threshold: limit, groups, total, issued, pending: total - issued };
+}
+
+/* ---------- إصدار الإنذار ---------- */
+function issueWarning(lectureId, studentId, actor) {
+  const lecture = getLecture(lectureId);
+  if (!lecture) return { ok: false, error: 'المادة غير موجودة.' };
+  const enrollment = db.prepare('SELECT * FROM enrollments WHERE lecture_id = ? AND student_id = ?')
+    .get(lecture.id, String(studentId));
+  if (!enrollment) return { ok: false, error: 'الطالب مش في كشف المادة دي.' };
+  const min = threshold();
+  const current = db.prepare(`SELECT COUNT(*) n FROM sessions sess
+      LEFT JOIN attendance a ON a.session_id = sess.id AND a.student_id = ?
+    WHERE sess.lecture_id = ? AND sess.status = 'closed' AND a.id IS NULL`).get(String(studentId), lecture.id).n;
+  const at = new Date().toISOString();
+  db.prepare(`INSERT INTO absence_warnings (lecture_id, student_id, absence_count, threshold, issued_at, issued_by)
+    VALUES (?,?,?,?,?,?)
+    ON CONFLICT(lecture_id, student_id) DO UPDATE SET
+      absence_count = excluded.absence_count, threshold = excluded.threshold,
+      issued_at = excluded.issued_at, issued_by = excluded.issued_by`)
+    .run(lecture.id, String(studentId), current, min, at, actor && actor.username ? actor.username : String(actor || ''));
+  audit.log(db, actor, 'absence.warning.issue', `${lecture.code}:${studentId} (${current})`);
+  return { ok: true, at, count: current };
+}
+
+function unissueWarning(lectureId, studentId, actor) {
+  const lecture = getLecture(lectureId);
+  if (!lecture) return { ok: false, error: 'المادة غير موجودة.' };
+  const n = db.prepare('DELETE FROM absence_warnings WHERE lecture_id = ? AND student_id = ?')
+    .run(lecture.id, String(studentId)).changes;
+  if (n) audit.log(db, actor, 'absence.warning.unissue', `${lecture.code}:${studentId}`);
+  return { ok: true, removed: n };
+}
+
+/* ---------- تصدير ---------- */
+function warningsCsvRows(rep) {
+  const rows = [['المادة', 'كود المادة', 'الاسم', 'الرقم الجامعي', 'الفرقة/المجموعة', 'عدد الغياب', 'حد الإنذار', 'تواريخ الغياب', 'حالة الإنذار', 'تاريخ الإصدار']];
+  rep.groups.forEach((g) => {
+    g.students.forEach((s) => {
+      rows.push([
+        g.lecture.name, g.lecture.code, s.name, s.student_id, s.group_name || '',
+        s.absences, rep.threshold, s.dates.map((d) => String(d).replace('T', ' ').slice(0, 16)).join(' | '),
+        s.issued_at ? 'تم إصداره' : 'لم يُصدر', s.issued_at ? String(s.issued_at).replace('T', ' ').slice(0, 16) : ''
+      ]);
+    });
+  });
+  return rows;
+}
+
+function sessionCsvRows(detail) {
+  const { session, lecture } = detail;
+  const rows = [
+    ['الجلسة', session.title],
+    ['المادة', lecture ? lecture.code + ' — ' + lecture.name : ''],
+    ['القاعة', session.hall || ''],
+    ['التاريخ', new Date(session.opened_at).toISOString()],
+    ['الحالة', session.status === 'open' ? 'مفتوحة' : 'منتهية'],
+    [],
+    ['الرقم الجامعي', 'الاسم', 'الفرقة/المجموعة', 'الحالة', 'وقت التسجيل', 'الطريقة', 'ملاحظة']
+  ];
+  detail.present.forEach((s) => rows.push([
+    s.id, s.name, s.group_name || '', 'حاضر',
+    s.record ? new Date(s.record.checked_at).toISOString() : '',
+    s.record ? (s.record.method === 'qr' ? 'QR' : 'يدوي') : '',
+    s.record && s.record.flag === 'device' ? 'جهاز مكرر' : s.record && s.record.flag === 'far' ? 'خارج النطاق' : ''
+  ]));
+  detail.absent.forEach((s) => rows.push([s.id, s.name, s.group_name || '', 'غائب', '', '', '']));
+  detail.outside.forEach((r) => rows.push([
+    r.student_id, r.name, r.group_name || '', 'حاضر (مش في كشف المادة)',
+    new Date(r.checked_at).toISOString(), r.method === 'qr' ? 'QR' : 'يدوي', ''
+  ]));
+  return rows;
+}
+
+function sessionsCsvRows(rows) {
+  const out = [['الجلسة', 'المادة', 'القاعة', 'المحاضر', 'التاريخ', 'الحالة', 'الحاضرون', 'الغائبون', 'الإجمالي']];
+  rows.forEach((s) => out.push([
+    s.title, s.lecture_code || '', s.hall || '', s.owner_name || s.lecturer_name || '',
+    new Date(s.opened_at).toISOString(), s.status === 'open' ? 'مفتوحة' : 'منتهية',
+    s.present, s.absent, s.total
+  ]));
+  return out;
+}
+
+module.exports = {
+  threshold, setThreshold, MIN_THRESHOLD, MAX_THRESHOLD, DEFAULT_THRESHOLD,
+  lectureList, getLecture, sessionRoster, sessionsOverview, overviewStats, sessionDetail,
+  report, absenceRows, issueWarning, unissueWarning,
+  warningsCsvRows, sessionCsvRows, sessionsCsvRows
+};

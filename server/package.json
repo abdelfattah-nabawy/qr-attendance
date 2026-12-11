@@ -1,16 +1,18 @@
 {
   "name": "hudoor-attendance",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "description": "حضور — نظام حضور المحاضرات بالـ QR لكلية التمريض: أدوار (مدير/شئون طلاب/هيئة تدريس/طالب)، حسابات من كشف الكلية",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/e2e.js",
+    "test": "node test/e2e.js && node test/affairs.js",
+    "test:affairs": "node test/affairs.js",
     "test:upgrade": "node test/upgrade.js",
-    "test:all": "node test/e2e.js && node test/upgrade.js",
-    "shots": "node test/shots.js"
+    "test:all": "node test/e2e.js && node test/affairs.js && node test/upgrade.js",
+    "shots": "node test/shots.js",
+    "shots:v4": "node test/shots-v4.js"
   },
   "engines": { "node": ">=20" },
   "dependencies": {

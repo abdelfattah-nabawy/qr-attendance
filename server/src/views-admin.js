@@ -3,6 +3,7 @@
 const { esc, icon, layout, statusBadge, fmtDate } = require('./views');
 const { maskNationalId } = require('./students');
 const config = require('./config');
+const { conflictsBlock } = require('./views-affairs');
 
 function actionForm(action, id, label, cls, confirmText) {
   return `<form method="post" action="${action}/${encodeURIComponent(id)}" style="display:inline"
@@ -39,7 +40,9 @@ function summaryBlock(summary) {
     ${notes.join('')}${table}`;
 }
 
-function rosterCard(summary) {
+function rosterCard(summary, lectures) {
+  const courseOptions = (lectures || []).map((l) =>
+    `<option value="${l.id}">${esc(l.code)} — ${esc(l.name)}${l.roster_count ? ` (${l.roster_count} طالب)` : ''}</option>`).join('');
   return `
   <div class="card" style="margin-bottom:18px">
     <div class="card-h">
@@ -48,6 +51,12 @@ function rosterCard(summary) {
     </div>
     <div class="card-b">
       <form method="post" action="/affairs/roster/import" class="stu-form" id="roster-form">
+        <div class="field"><label>المادة (كشف المادة)</label>
+          <select name="lecture_id">
+            <option value="">بدون مادة — حسابات فقط</option>
+            ${courseOptions}
+          </select>
+          <span class="hint">اختار المادة عشان الكشف يتربط بطلابها. الطالب اللي له حساب بالفعل بيتضاف للمادة من غير حساب جديد.</span></div>
         <div class="field"><label>ملف الكشف</label>
           <input type="file" id="roster-file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
           <span class="hint">أعمدة معروفة: academic_number, name, level, national_id, mobile (أو الأسماء العربية). الترتيب مش مهم لو فيه صف عناوين.</span></div>
@@ -146,7 +155,26 @@ function locksCard(locks) {
   </div>`;
 }
 
-function adminStudentsPage({ user, students, filter, q, counts, summary, notice, locks }) {
+function affairsLinks({ overview, lectures }) {
+  if (!overview) return '';
+  const cell = (href, ic, n, label) => `
+    <a class="reviewcell" href="${href}"><b class="num">${n}</b><span>${esc(label)}</span></a>`;
+  return `
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-h"><h3>${icon('chart')}متابعة الحضور</h3>
+      <span class="pill">${lectures ? lectures.length : 0} مادة</span></div>
+    <div class="card-b">
+      <div class="reviewgrid three">
+        ${cell('/affairs/attendance', 'eye', overview.sessions, 'جلسة حضور')}
+        ${cell('/affairs/rosters', 'book', overview.rosters, 'كشف مادة مرفوع')}
+        ${cell('/affairs/warnings', 'alert', overview.warnings, 'إنذار غياب مستحق')}
+      </div>
+      <p class="tiny muted" style="margin-top:10px">الحضور والإنذارات عرض فقط لشئون الطلاب — التسجيل والتعديل من صاحب المحاضرة أو المدير.</p>
+    </div>
+  </div>`;
+}
+
+function adminStudentsPage({ user, students, filter, q, counts, summary, notice, locks, lectures, overview, conflicts }) {
   const idNote = config.nationalIdMode === 'full'
     ? `<span class="badge b-warn">الرقم القومي محفوظ كاملًا</span>`
     : `<span class="badge b-ok">الرقم القومي: بصمة + آخر ٤ أرقام</span>`;
@@ -159,7 +187,9 @@ function adminStudentsPage({ user, students, filter, q, counts, summary, notice,
       <div class="row" style="gap:8px">${idNote}</div>
     </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
-    ${rosterCard(summary)}
+    ${affairsLinks({ overview, lectures })}
+    ${rosterCard(summary, lectures)}
+    ${conflictsBlock(conflicts)}
     ${locksCard(locks)}
     ${accountsCard({ students, filter, q, counts })}
     <p class="tiny muted" style="margin-top:14px">

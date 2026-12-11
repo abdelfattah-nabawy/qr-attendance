@@ -27,7 +27,9 @@ const VS = require('./src/views-session');
 const VStu = require('./src/views-student');
 const VAdmin = require('./src/views-admin');
 const VStaff = require('./src/views-staff');
+const VAff = require('./src/views-affairs');
 const S = require('./src/students');
+const ATT = require('./src/attendance');
 const U = require('./src/users');
 const D = require('./src/demo');
 const mailer = require('./src/mailer');
@@ -105,6 +107,21 @@ function requireRole(...roles) {
     return forbidden(req, res, 'العملية دي مش متاحة لنوع حسابك (' + (V.roleLabel(req.user.role) || req.user.role) + ').');
   };
 }
+
+/* =======================================================================
+   شئون الطلاب: قراءة فقط على مسارات الحضور والجلسات والمواد.
+   الحماية الحقيقية في requireRole على كل مسار؛ وده حزام زيادة بيرفض أي محاولة
+   كتابة من شئون الطلاب على المسارات دي برسالة واضحة.
+   ======================================================================= */
+const ATTENDANCE_PATHS = /^\/(sessions?|lectures?|api\/session)(\/|$)/;
+app.use((req, res, next) => {
+  if (!req.user || req.user.role !== 'affairs') return next();
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  if (ATTENDANCE_PATHS.test(req.path)) {
+    return forbidden(req, res, 'شئون الطلاب بيشوفوا الحضور بس — التسجيل والتعديل والحذف لصاحب المحاضرة أو المدير.');
+  }
+  next();
+});
 
 /** تغيير كلمة المرور الإجباري عند أول دخول */
 app.use((req, res, next) => {
@@ -481,10 +498,25 @@ app.post('/api/code', (req, res) => {
    ======================================================================= */
 const studentAdmin = requireRole('admin', 'affairs');
 
+function affairsOverview() {
+  const lectures = ATT.lectureList();
+  const rep = ATT.report();
+  return {
+    lectures,
+    overview: {
+      sessions: db.prepare('SELECT COUNT(*) n FROM sessions').get().n,
+      rosters: lectures.filter((l) => l.roster_count > 0).length,
+      warnings: rep.total
+    },
+    conflicts: S.listConflicts({ limit: 20 })
+  };
+}
+
 function renderAffairs(req, res, extra = {}) {
   const filter = ['all', 'pending', 'active', 'unverified', 'blocked'].includes(String(req.query.status))
     ? String(req.query.status) : 'all';
   const q = String(req.query.q || '').trim().slice(0, 60);
+  const bits = affairsOverview();
   res.send(VAdmin.adminStudentsPage({
     user: req.user,
     counts: S.counts(),
@@ -492,6 +524,9 @@ function renderAffairs(req, res, extra = {}) {
     filter, q,
     summary: extra.summary || null,
     locks: S.openLocks(30),
+    lectures: bits.lectures,
+    overview: bits.overview,
+    conflicts: bits.conflicts,
     notice: extra.notice || (req.query.notice ? String(req.query.notice).slice(0, 160) : null)
   }));
 }
@@ -532,7 +567,20 @@ app.post('/affairs/verify-email/:id', studentAdmin, (req, res) => {
 const ROSTER_MAX_BYTES = 8 * 1024 * 1024;
 const ROSTER_MAX_ROWS = 5000;
 
-app.post('/affairs/roster/import', studentAdmin, (req, res) => {
+/** شاشة نتيجة الاستيراد: صفحة المادة لو الكشف لكشف مادة، وإلا صفحة الحسابات */
+function rosterFeedback(req, res, lectureId, extra = {}) {
+  if (lectureId) {
+    const lecture = ATT.getLecture(lectureId);
+    if (!lecture) return renderAffairs(req, res, { notice: 'المادة غير موجودة.' });
+    return res.send(VAff.affairsRosterPage({
+      user: req.user, lecture, roster: S.courseRoster(lecture.id),
+      summary: extra.summary || null, notice: extra.notice || null
+    }));
+  }
+  return renderAffairs(req, res, extra);
+}
+
+function doRosterImport(req, res, lectureId) {
   const b64 = String(req.body.filebase64 || '');
   const pasted = String(req.body.csv || '');
   const filename = String(req.body.filename || 'roster.csv').slice(0, 120);
@@ -547,24 +595,30 @@ app.post('/affairs/roster/import', studentAdmin, (req, res) => {
     } else if (pasted.trim()) {
       table = S.readTable(Buffer.from(pasted, 'utf8'), 'paste.csv');
     } else {
-      return renderAffairs(req, res, { notice: 'اختار ملف الكشف أو الصق الصفوف الأول.' });
+      return rosterFeedback(req, res, lectureId, { notice: 'اختار ملف الكشف أو الصق الصفوف الأول.' });
     }
   } catch (err) {
-    return renderAffairs(req, res, { notice: 'تعذّر قراءة الملف: ' + err.message });
+    return rosterFeedback(req, res, lectureId, { notice: 'تعذّر قراءة الملف: ' + err.message });
   }
 
   const extracted = S.extractRoster(table);
   if (extracted.rows.length > ROSTER_MAX_ROWS) {
-    return renderAffairs(req, res, { notice: `الكشف فيه ${extracted.rows.length} صف — الحد ${ROSTER_MAX_ROWS}. قسّمه على ملفات.` });
+    return rosterFeedback(req, res, lectureId, { notice: `الكشف فيه ${extracted.rows.length} صف — الحد ${ROSTER_MAX_ROWS}. قسّمه على ملفات.` });
   }
   if (!extracted.rows.length) {
-    return renderAffairs(req, res, { summary: { added: 0, updated: 0, unchanged: 0, errors: extracted.errors } });
+    return rosterFeedback(req, res, lectureId, { summary: { added: 0, updated: 0, unchanged: 0, errors: extracted.errors } });
   }
 
-  const summary = S.importRoster(extracted.rows, req.user, { fileName: filename });
+  const summary = S.importRoster(extracted.rows, req.user, { fileName: filename, lectureId });
   summary.errors = extracted.errors.concat(summary.errors);
   summary.duplicates = extracted.duplicates;
-  renderAffairs(req, res, { summary });
+  rosterFeedback(req, res, lectureId, { summary });
+}
+
+app.post('/affairs/roster/import', studentAdmin, (req, res) => {
+  const lectureId = req.body.lecture_id ? Number(req.body.lecture_id) : null;
+  if (lectureId && !ATT.getLecture(lectureId)) return renderAffairs(req, res, { notice: 'المادة غير موجودة.' });
+  doRosterImport(req, res, lectureId);
 });
 
 app.get('/affairs/roster/sample.csv', studentAdmin, (req, res) => {
@@ -577,6 +631,130 @@ app.get('/affairs/roster/sample.csv', studentAdmin, (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="roster-sample.csv"');
   res.send(csvRows(rows));
+});
+
+/* =======================================================================
+   شئون الطلاب: مشاهدة الحضور والغياب (قراءة فقط — مفيش أي مسار كتابة هنا)
+   ======================================================================= */
+function csvSend(res, filename, rows) {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(csvRows(rows));
+}
+
+app.get('/affairs/attendance', studentAdmin, (req, res) => {
+  const filters = {
+    lecture: req.query.lecture ? Number(req.query.lecture) : '',
+    status: ['open', 'closed'].includes(String(req.query.status)) ? String(req.query.status) : '',
+    q: String(req.query.q || '').trim().slice(0, 60)
+  };
+  const sessions = ATT.sessionsOverview(filters);
+  res.send(VAff.affairsSessionsPage({
+    user: req.user, sessions, filters, lectures: ATT.lectureList(),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
+  }));
+});
+
+app.get('/affairs/attendance/export.csv', studentAdmin, (req, res) => {
+  csvSend(res, 'attendance-sessions.csv', ATT.sessionsCsvRows(ATT.sessionsOverview({ limit: 2000 })));
+});
+
+app.get('/affairs/attendance/:id/export.csv', studentAdmin, (req, res) => {
+  const detail = ATT.sessionDetail(req.params.id);
+  if (!detail) return res.redirect('/affairs/attendance?notice=' + encodeURIComponent('الجلسة غير موجودة.'));
+  csvSend(res, `attendance-${detail.session.id}.csv`, ATT.sessionCsvRows(detail));
+});
+
+app.get('/affairs/attendance/:id', studentAdmin, (req, res) => {
+  const detail = ATT.sessionDetail(req.params.id);
+  if (!detail) return res.redirect('/affairs/attendance?notice=' + encodeURIComponent('الجلسة غير موجودة.'));
+  res.send(VAff.affairsSessionPage({
+    user: req.user, detail,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
+  }));
+});
+
+/* ---------- كشوف المواد ---------- */
+app.get('/affairs/rosters', studentAdmin, (req, res) => {
+  res.send(VAff.affairsRostersPage({
+    user: req.user,
+    lectures: ATT.lectureList(),
+    conflicts: S.listConflicts({ limit: 50 }),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
+  }));
+});
+
+app.get('/affairs/roster/:lectureId/export.csv', studentAdmin, (req, res) => {
+  const lecture = ATT.getLecture(req.params.lectureId);
+  if (!lecture) return res.redirect('/affairs/rosters');
+  const rows = [['الرقم الجامعي', 'الاسم', 'المجموعة', 'الحالة', 'اسم الطالب في الكشف']];
+  S.courseRoster(lecture.id).forEach((r) => rows.push([
+    r.id, r.name, r.group_label || '', S.statusText(r.status), r.roster_name || ''
+  ]));
+  csvSend(res, `roster-${lecture.code}.csv`, rows);
+});
+
+app.get('/affairs/roster/:lectureId', studentAdmin, (req, res) => {
+  const lecture = ATT.getLecture(req.params.lectureId);
+  if (!lecture) return res.redirect('/affairs/rosters');
+  res.send(VAff.affairsRosterPage({
+    user: req.user, lecture, roster: S.courseRoster(lecture.id), summary: null,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
+  }));
+});
+
+app.post('/affairs/roster/:lectureId/import', studentAdmin, (req, res) => {
+  const lectureId = Number(req.params.lectureId);
+  if (!ATT.getLecture(lectureId)) return res.redirect('/affairs/rosters');
+  doRosterImport(req, res, lectureId);
+});
+
+app.post('/affairs/conflicts/:id/resolve', studentAdmin, (req, res) => {
+  S.resolveConflict(req.params.id, req.user);
+  res.redirect('/affairs/rosters?notice=' + encodeURIComponent('تم تعليم الفرق كمراجَع.'));
+});
+
+/* ---------- إنذارات الغياب ---------- */
+function warningsRedirect(lectureId, params) {
+  const q = new URLSearchParams();
+  if (lectureId) q.set('lecture', String(lectureId));
+  Object.entries(params).forEach(([k, v]) => { if (v != null && v !== '') q.set(k, String(v)); });
+  return '/affairs/warnings' + (q.toString() ? '?' + q.toString() : '');
+}
+
+app.get('/affairs/warnings', studentAdmin, (req, res) => {
+  const lectureFilter = req.query.lecture ? Number(req.query.lecture) : null;
+  res.send(VAff.affairsWarningsPage({
+    user: req.user,
+    report: ATT.report({ lecture: lectureFilter }),
+    lectureFilter,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 160) : null
+  }));
+});
+
+app.get('/affairs/warnings/export.csv', studentAdmin, (req, res) => {
+  const rep = ATT.report({ lecture: req.query.lecture ? Number(req.query.lecture) : null });
+  csvSend(res, 'absence-warnings.csv', ATT.warningsCsvRows(rep));
+});
+
+app.post('/affairs/warnings/threshold', studentAdmin, (req, res) => {
+  const lecture = req.body.lecture ? Number(req.body.lecture) : null;
+  const result = ATT.setThreshold(req.body.threshold, req.user);
+  if (!result.ok) return res.redirect(warningsRedirect(lecture, { e: result.error }));
+  res.redirect(warningsRedirect(lecture, { notice: `حد الإنذار بقى ${result.value} غياب.` }));
+});
+
+app.post('/affairs/warnings/:lectureId/:studentId/issue', studentAdmin, (req, res) => {
+  const result = ATT.issueWarning(req.params.lectureId, req.params.studentId, req.user);
+  res.redirect(warningsRedirect(result.ok ? null : req.params.lectureId, result.ok
+    ? { notice: `تم تسجيل إصدار إنذار الغياب (${result.count} غياب).` }
+    : { e: result.error }));
+});
+
+app.post('/affairs/warnings/:lectureId/:studentId/unissue', studentAdmin, (req, res) => {
+  ATT.unissueWarning(req.params.lectureId, req.params.studentId, req.user);
+  res.redirect(warningsRedirect(null, { notice: 'تم التراجع عن تسجيل الإنذار.' }));
 });
 
 app.get('/affairs/:id/edit', studentAdmin, (req, res) => {

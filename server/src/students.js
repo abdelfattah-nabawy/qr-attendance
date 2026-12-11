@@ -208,43 +208,98 @@ function extractRoster(table) {
   return out;
 }
 
-/** إنشاء/تحديث الحسابات من الكشف. آمن للتكرار: تشغيله مرتين لا يضاعف شيئًا ولا يمسح الحضور. */
-function importRoster(rows, actor, { fileName = '' } = {}) {
+/**
+ * إنشاء/تحديث الحسابات من الكشف. آمن للتكرار: تشغيله مرتين لا يضاعف شيئًا ولا يمسح الحضور.
+ *
+ * الكشف ممكن يكون كشف الكلية (بدون مادة) أو كشف مادة معينة (lectureId).
+ * الحساب واحد على مستوى الكلية: لو الطالب موجود بنفس الرقم الجامعي، أو بنفس الرقم القومي
+ * (١٤ رقم) برقم جامعي مختلف، مفيش حساب تاني — بنضيف له صف في enrollments وبنقول
+ * «طالب موجود — اتضافت له المادة». ولو الاسم في الكشف مختلف، الاسم المسجّل يفضل زي ما هو
+ * والفرق بيتسجل في roster_conflicts عشان شئون الطلاب تراجعه.
+ */
+function importRoster(rows, actor, { fileName = '', lectureId = null } = {}) {
+  const lecture = lectureId ? db.prepare('SELECT * FROM lectures WHERE id = ?').get(Number(lectureId)) : null;
+  if (lectureId && !lecture) throw new Error('المادة غير موجودة.');
+  const at = nowIso();
   const summary = {
     total: rows.length, added: 0, updated: 0, unchanged: 0,
-    emptyId: 0, nonStandard: 0, errors: [], duplicates: [], at: nowIso()
+    existingStudent: 0, enrollmentsAdded: 0, enrollmentsUnchanged: 0,
+    nameConflicts: 0, mergedByNid: 0, conflicts: [],
+    emptyId: 0, nonStandard: 0, errors: [], duplicates: [],
+    lecture: lecture ? { id: lecture.id, code: lecture.code, name: lecture.name } : null,
+    at
   };
-  const at = summary.at;
 
   const insert = db.prepare(`INSERT INTO students
     (id, name, group_name, mobile, status, active, source, national_id_hash, national_id_hash_alt, national_id_tail, national_id_full, roster_synced_at)
     VALUES (?,?,?,?,?,?, 'roster', ?,?,?,?,?)`);
-  const updateWithId = db.prepare(`UPDATE students SET name = ?, group_name = ?, mobile = ?,
+  // الاسم مش في التحديث: الاسم المسجّل بيتحفظ، وأي فرق بيتسجل للمراجعة
+  const updateWithId = db.prepare(`UPDATE students SET group_name = ?, mobile = ?,
       national_id_hash = ?, national_id_hash_alt = ?, national_id_tail = ?, national_id_full = ?, roster_synced_at = ?,
       status = CASE WHEN status = 'blocked' THEN 'blocked' ELSE 'active' END,
       active = CASE WHEN status = 'blocked' THEN 0 ELSE 1 END
     WHERE id = ?`);
-  const updateNoId = db.prepare('UPDATE students SET name = ?, group_name = ?, mobile = ?, roster_synced_at = ? WHERE id = ?');
+  const updateNoId = db.prepare('UPDATE students SET group_name = ?, mobile = ?, roster_synced_at = ? WHERE id = ?');
   const getRow = db.prepare('SELECT * FROM students WHERE id = ?');
+  const findByNid = db.prepare('SELECT * FROM students WHERE national_id_hash IN (?, ?) OR national_id_hash_alt IN (?, ?) LIMIT 1');
+  const getEnrollment = db.prepare('SELECT * FROM enrollments WHERE lecture_id = ? AND student_id = ?');
+  const insertEnrollment = db.prepare(`INSERT INTO enrollments (lecture_id, student_id, group_name, roster_name, created_at, updated_at)
+    VALUES (?,?,?,?,?,?)`);
+  const touchEnrollment = db.prepare('UPDATE enrollments SET group_name = ?, roster_name = ?, updated_at = ? WHERE id = ?');
+  const insertConflict = db.prepare(`INSERT INTO roster_conflicts
+    (lecture_id, student_id, academic_number, kind, kept_value, roster_value, detail, created_at)
+    VALUES (?,?,?,?,?,?,?,?)`);
+
+  const noteConflict = (c) => {
+    insertConflict.run(lecture ? lecture.id : null, c.student_id, c.academic_number, c.kind, c.kept_value, c.roster_value, c.detail, at);
+    if (c.kind === 'name') summary.nameConflicts++;
+    if (summary.conflicts.length < 200) summary.conflicts.push({ ...c, at });
+  };
 
   const tx = db.transaction(() => {
     rows.forEach((r) => {
-      const existing = getRow.get(r.academic);
       const fields = r.nationalId ? nationalIdFields(r.nationalId) : null;
+      let existing = getRow.get(r.academic);
+      let matchedByNid = false;
 
-      // رقم قومي مكرر بين طالبين مسموح: التمييز بيحصل بالرقم الجامعي
+      // الدمج بالرقم القومي بس لو الرقم قياسي (١٤ رقم): الأرقام الناقصة أو اللي فيها حروف
+      // ممكن تتكرر في الكشف بالغلط، فمفتاحها يفضل الرقم الجامعي.
+      if (!existing && fields && r.nationalIdLength === 14) {
+        const digits = digitsOnly(r.nationalId);
+        const altHash = digits && digits !== r.nationalId ? nidHash(digits) : null;
+        const hit = findByNid.get(fields.national_id_hash, altHash, fields.national_id_hash, altHash);
+        if (hit) { existing = hit; matchedByNid = true; }
+      }
+
       if (!fields) summary.emptyId++;
-      else if (r.nationalId.length !== 14) summary.nonStandard++;
+      else if (r.nationalIdLength !== 14) summary.nonStandard++;
+
+      const existedBefore = !!existing;
 
       if (existing) {
-        const same = existing.name === r.name
-          && (existing.group_name || null) === r.group
+        if (matchedByNid && existing.id !== r.academic) {
+          summary.mergedByNid++;
+          noteConflict({
+            student_id: existing.id, academic_number: r.academic, kind: 'academic_number',
+            kept_value: existing.id, roster_value: r.academic,
+            detail: 'الرقم القومي مسجّل على حساب بالرقم الجامعي ' + existing.id + ' — الكشف فيه الرقم ' + r.academic
+          });
+        }
+        if (existing.name !== r.name) {
+          noteConflict({
+            student_id: existing.id, academic_number: r.academic, kind: 'name',
+            kept_value: existing.name, roster_value: r.name,
+            detail: 'الاسم في الكشف مختلف — محفوظ الاسم المسجّل، راجعوه من صفحة «تعديل»'
+          });
+        }
+        const same = (existing.group_name || null) === r.group
           && (existing.mobile || null) === r.mobile
           && (!fields || existing.national_id_hash === fields.national_id_hash);
         if (fields) {
-          updateWithId.run(r.name, r.group, r.mobile, fields.national_id_hash, fields.national_id_hash_alt, fields.national_id_tail, fields.national_id_full, at, r.academic);
+          updateWithId.run(r.group, r.mobile, fields.national_id_hash, fields.national_id_hash_alt,
+            fields.national_id_tail, fields.national_id_full, at, existing.id);
         } else {
-          updateNoId.run(r.name, r.group, r.mobile, at, r.academic);
+          updateNoId.run(r.group, r.mobile, at, existing.id);
         }
         if (same) summary.unchanged++; else summary.updated++;
       } else {
@@ -254,15 +309,81 @@ function importRoster(rows, actor, { fileName = '' } = {}) {
         } else {
           insert.run(r.academic, r.name, r.group, r.mobile, 'pending', 0, null, null, null, at);
         }
+        existing = getRow.get(r.academic);
         summary.added++;
+      }
+
+      /* ربط الطالب بالمادة — ده اللي بيخلّي الكشف «كشف مادة» مش حساب جديد */
+      if (lecture) {
+        const current = getEnrollment.get(lecture.id, existing.id);
+        if (!current) {
+          insertEnrollment.run(lecture.id, existing.id, r.group, r.name, at, at);
+          summary.enrollmentsAdded++;
+          if (existedBefore) summary.existingStudent++;
+        } else {
+          if ((current.group_name || null) !== r.group || current.roster_name !== r.name) {
+            touchEnrollment.run(r.group, r.name, at, current.id);
+          }
+          summary.enrollmentsUnchanged++;
+        }
       }
     });
 
     audit.log(db, actor, 'roster.import',
-      `${fileName || ''} +${summary.added} ~${summary.updated} =${summary.unchanged} !${summary.errors.length} ?${summary.emptyId}`);
+      `${fileName || ''}${lecture ? ' [' + lecture.code + ']' : ''} +${summary.added} ~${summary.updated} =${summary.unchanged}`
+      + ` !${summary.errors.length} ?${summary.emptyId}`
+      + (lecture ? ` enroll+${summary.enrollmentsAdded} existing=${summary.existingStudent}` : '')
+      + (summary.nameConflicts ? ` name-conflicts=${summary.nameConflicts}` : ''));
   });
   tx();
   return summary;
+}
+
+/* ---------- كشوف المواد (enrollments) ---------- */
+/** ربط طالب موجود بمادة بدون كشف (تعديل يدوي من شئون الطلاب) */
+function attachEnrollment(lectureId, studentId, { group = null, rosterName = null } = {}, actor) {
+  const lecture = db.prepare('SELECT * FROM lectures WHERE id = ?').get(Number(lectureId));
+  if (!lecture) return { ok: false, error: 'المادة غير موجودة.' };
+  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(studentId));
+  if (!student) return { ok: false, error: 'الطالب غير موجود.' };
+  const at = nowIso();
+  const current = db.prepare('SELECT * FROM enrollments WHERE lecture_id = ? AND student_id = ?').get(lecture.id, student.id);
+  if (current) return { ok: true, student, created: false };
+  db.prepare(`INSERT INTO enrollments (lecture_id, student_id, group_name, roster_name, created_at, updated_at)
+    VALUES (?,?,?,?,?,?)`).run(lecture.id, student.id, group || student.group_name || null, rosterName || student.name, at, at);
+  audit.log(db, actor, 'enrollment.add', lecture.code + ':' + student.id);
+  return { ok: true, student, created: true };
+}
+
+/** طلاب المادة */
+function courseRoster(lectureId) {
+  return db.prepare(`SELECT e.id AS enrollment_id, e.group_name AS roster_group, e.roster_name, e.created_at AS enrolled_at,
+      s.id, s.name, s.status, s.active, s.group_name,
+      COALESCE(e.group_name, s.group_name) AS group_label
+    FROM enrollments e JOIN students s ON s.id = e.student_id
+    WHERE e.lecture_id = ?
+    ORDER BY group_label, s.name`).all(Number(lectureId));
+}
+
+const enrollmentCount = (lectureId) => db.prepare('SELECT COUNT(*) n FROM enrollments WHERE lecture_id = ?').get(Number(lectureId)).n;
+
+/** فروق الكشوف اللي محتاجة مراجعة (اسم مختلف أو رقم جامعي مختلف لنفس الرقم القومي) */
+function listConflicts({ limit = 200, openOnly = true } = {}) {
+  return db.prepare(`SELECT c.*, l.code AS lecture_code, l.name AS lecture_name, s.name AS student_name
+    FROM roster_conflicts c
+    LEFT JOIN lectures l ON l.id = c.lecture_id
+    LEFT JOIN students s ON s.id = c.student_id
+    ${openOnly ? 'WHERE c.resolved_at IS NULL' : ''}
+    ORDER BY c.id DESC LIMIT ?`).all(limit);
+}
+
+function resolveConflict(id, actor) {
+  const row = db.prepare('SELECT * FROM roster_conflicts WHERE id = ?').get(Number(id));
+  if (!row) return { ok: false, error: 'الفارق غير موجود.' };
+  db.prepare('UPDATE roster_conflicts SET resolved_at = ?, resolved_by = ? WHERE id = ?')
+    .run(nowIso(), actorName(actor), row.id);
+  audit.log(db, actor, 'roster.conflict.resolve', String(row.id));
+  return { ok: true };
 }
 
 /** تعديل بيانات طالب من لوحة الإدارة (الاسم/الفرقة/الموبايل/الرقم القومي) */
@@ -602,6 +723,7 @@ function releaseAllLocks(actor) {
 module.exports = {
   digitsOnly, validateNationalId, nidHash, nationalIdFields, maskNationalId,
   readTable, extractRoster, importRoster, updateStudent,
+  attachEnrollment, courseRoster, enrollmentCount, listConflicts, resolveConflict,
   login, setStatus, resetAccount, updateProfile,
   activeLock, setDeviceLock, openLocks, releaseLock, releaseAllLocks,
   statusText, statusHint,

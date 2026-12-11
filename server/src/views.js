@@ -62,7 +62,14 @@ function navFor(user) {
       ['/admin/users', 'users', 'حسابات الموظفين']
     ];
   }
-  if (user.role === 'affairs') return [['/affairs', 'affairs', 'شئون الطلاب']];
+  if (user.role === 'affairs') {
+    return [
+      ['/affairs', 'affairs', 'الطلاب'],
+      ['/affairs/attendance', 'attendance', 'الحضور'],
+      ['/affairs/rosters', 'rosters', 'كشوف المواد'],
+      ['/affairs/warnings', 'warnings', 'الإنذارات']
+    ];
+  }
   return [['/faculty', 'dashboard', 'لوحتي'], ['/sessions', 'sessions', 'جلساتي'], ['/lectures', 'lectures', 'موادي']];
 }
 
@@ -102,7 +109,7 @@ ${user ? `<header class="topbar"><div class="topbar-in">
 const DOORS = [
   {
     role: 'affairs', href: '/login?role=affairs', icon: 'users', title: 'شئون الطلاب',
-    text: 'استيراد كشف الطلاب، تصحيح البيانات، حظر الحسابات، وتصدير الكشف.'
+    text: 'كشوف المواد، تصحيح بيانات الطلاب، ومتابعة الحضور والإنذارات — عرض فقط.'
   },
   {
     role: 'faculty', href: '/login?role=faculty', icon: 'book', title: 'عضو هيئة التدريس',
@@ -160,7 +167,7 @@ function landingPage({ demoUrl }) {
 
 const DOOR_META = {
   admin: { title: 'دخول مدير النظام', sub: 'إدارة النظام والحسابات والجلسات.', icon: 'lock' },
-  affairs: { title: 'دخول شئون الطلاب', sub: 'استيراد الكشف وتصحيح بيانات الطلاب.', icon: 'users' },
+  affairs: { title: 'دخول شئون الطلاب', sub: 'كشوف المواد، بيانات الطلاب، ومتابعة الحضور والإنذارات.', icon: 'users' },
   faculty: { title: 'دخول عضو هيئة التدريس', sub: 'جلساتك وموادك وحضور طلابك.', icon: 'book' }
 };
 

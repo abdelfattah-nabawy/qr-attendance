@@ -172,6 +172,54 @@ CREATE INDEX IF NOT EXISTS idx_device_locks ON device_locks(device_key, ip, expi
 CREATE INDEX IF NOT EXISTS idx_device_locks_open ON device_locks(released_at, expires_at);
 `);
 
+/* ---------- كشوف المواد والإنذارات (v4) ----------
+   enrollments: الطالب في مادة. الحساب واحد للكلية (students.id = الرقم الجامعي)،
+   والانتماء للمادة صف هنا. عشان كده استيراد كشف مادة تانية لنفس الطالب مش بيعمل حساب تاني.
+   absence_warnings: إنذار غياب «اتصدر» — مجرد علامة على (المادة + الطالب)،
+   والقائمة نفسها بتتحسب لحظيًا من الغياب الفعلي. */
+db.exec(`
+CREATE TABLE IF NOT EXISTS enrollments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  group_name TEXT,
+  roster_name TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (lecture_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_enroll_lecture ON enrollments(lecture_id);
+CREATE INDEX IF NOT EXISTS idx_enroll_student ON enrollments(student_id);
+
+CREATE TABLE IF NOT EXISTS roster_conflicts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER,
+  student_id TEXT,
+  academic_number TEXT,
+  kind TEXT NOT NULL,
+  kept_value TEXT,
+  roster_value TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT,
+  resolved_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_conflicts_open ON roster_conflicts(resolved_at, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS absence_warnings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL,
+  student_id TEXT NOT NULL,
+  absence_count INTEGER NOT NULL,
+  threshold INTEGER NOT NULL,
+  issued_at TEXT NOT NULL,
+  issued_by TEXT,
+  note TEXT,
+  UNIQUE (lecture_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_warnings_lecture ON absence_warnings(lecture_id);
+`);
+
 /* ---------- أدوات الترقية ---------- */
 function columnsOf(table) {
   return db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -283,6 +331,9 @@ function upgradeUsersTable() {
   db.exec('DROP INDEX IF EXISTS idx_students_nid');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_nid ON students(national_id_hash)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_status ON students(status)');
+
+  /* حد إنذار الغياب: ٣ افتراضيًا، وبيتغيّر من لوحة شئون الطلاب */
+  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('absence.threshold', '3')").run();
 })();
 
 /* ---------- حساب المدير الأول ---------- */
