@@ -1,4 +1,6 @@
 'use strict';
+/* الاختبارات بتلف الرحلة بحسابات تجريبية — عزل الحسابات التجريبية مغطّى في v14 */
+process.env.DEMO_SCOPE_ENFORCE = '0';
 /**
  * اختبارات v11: روابط إعداد كلمة المرور لمرة واحدة.
  * التشغيل: node test/v11.js   أو   DATABASE_URL=postgres://… node test/v11.js

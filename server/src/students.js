@@ -98,16 +98,19 @@ function importRoster(rows, actor, { fileName = '', lectureId = null } = {}) {
     at
   };
 
+  const levelOf = (group) => {
+    try { return require('./regulation').levelNum(group) || null; } catch (e) { return null; }
+  };
   const insert = db.prepare(`INSERT INTO students
-    (id, name, group_name, mobile, status, active, source, national_id_hash, national_id_hash_alt, national_id_tail, national_id_full, roster_synced_at)
-    VALUES (?,?,?,?,?,?, 'roster', ?,?,?,?,?)`);
+    (id, name, group_name, level, mobile, status, active, source, national_id_hash, national_id_hash_alt, national_id_tail, national_id_full, roster_synced_at)
+    VALUES (?,?,?,?,?,?,?, 'roster', ?,?,?,?,?)`);
   // الاسم مش في التحديث: الاسم المسجّل بيتحفظ، وأي فرق بيتسجل للمراجعة
-  const updateWithId = db.prepare(`UPDATE students SET group_name = ?, mobile = ?,
+  const updateWithId = db.prepare(`UPDATE students SET group_name = ?, level = ?, mobile = ?,
       national_id_hash = ?, national_id_hash_alt = ?, national_id_tail = ?, national_id_full = ?, roster_synced_at = ?,
       status = CASE WHEN status = 'blocked' THEN 'blocked' ELSE 'active' END,
       active = CASE WHEN status = 'blocked' THEN 0 ELSE 1 END
     WHERE id = ?`);
-  const updateNoId = db.prepare('UPDATE students SET group_name = ?, mobile = ?, roster_synced_at = ? WHERE id = ?');
+  const updateNoId = db.prepare('UPDATE students SET group_name = ?, level = ?, mobile = ?, roster_synced_at = ? WHERE id = ?');
   const getRow = db.prepare('SELECT * FROM students WHERE id = ?');
   const findByNid = db.prepare('SELECT * FROM students WHERE national_id_hash IN (?, ?) OR national_id_hash_alt IN (?, ?) LIMIT 1');
   const getEnrollment = db.prepare('SELECT * FROM enrollments WHERE lecture_id = ? AND student_id = ?');
@@ -166,18 +169,18 @@ function importRoster(rows, actor, { fileName = '', lectureId = null } = {}) {
           && (existing.mobile || null) === r.mobile
           && (!fields || existing.national_id_hash === fields.national_id_hash);
         if (fields) {
-          updateWithId.run(r.group, r.mobile, fields.national_id_hash, fields.national_id_hash_alt,
+          updateWithId.run(r.group, levelOf(r.group), r.mobile, fields.national_id_hash, fields.national_id_hash_alt,
             fields.national_id_tail, fields.national_id_full, at, existing.id);
         } else {
-          updateNoId.run(r.group, r.mobile, at, existing.id);
+          updateNoId.run(r.group, levelOf(r.group), r.mobile, at, existing.id);
         }
         if (same) summary.unchanged++; else summary.updated++;
       } else {
         if (fields) {
-          insert.run(r.academic, r.name, r.group, r.mobile, 'active', 1,
+          insert.run(r.academic, r.name, r.group, levelOf(r.group), r.mobile, 'active', 1,
             fields.national_id_hash, fields.national_id_hash_alt, fields.national_id_tail, fields.national_id_full, at);
         } else {
-          insert.run(r.academic, r.name, r.group, r.mobile, 'pending', 0, null, null, null, at);
+          insert.run(r.academic, r.name, r.group, levelOf(r.group), r.mobile, 'pending', 0, null, null, null, at);
         }
         existing = getRow.get(r.academic);
         summary.added++;

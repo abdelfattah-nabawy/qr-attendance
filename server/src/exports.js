@@ -66,7 +66,8 @@ function attendanceSheet(lectureId) {
     ['الفرقة', regulation.levelLabel(regulation.levelNum(rep.lecture.level)) || rep.lecture.level || '—'],
     ['القسم', rep.lecture.department || '—'],
     ['عدد الجلسات المنتهية', rep.sessions.closed],
-    ['عتبة الإنذار', rep.thresholds.warn + '%'],
+    ['عتبة الإنذار الأول', rep.thresholds.warn1 + '%'],
+    ['عتبة الإنذار التاني', rep.thresholds.warn2 + '%'],
     ['عتبة الحرمان', rep.thresholds.deprive + '%'],
     ['عدد الطلاب', rep.students.length],
     []
@@ -83,8 +84,7 @@ function levelSheet(levelNumValue) {
   if (!level) return null;
   const lectures = attendance.lectureList().filter((l) => regulation.levelNum(l.level) === level);
   const students = db.prepare(`SELECT id, name, group_name FROM students
-    WHERE active = 1 AND (level = ? OR (level IS NULL AND group_name IS NOT NULL)) ORDER BY group_name, name`).all(level)
-    .filter((s) => true);
+    WHERE active = 1 AND level = ? ORDER BY group_name, name`).all(level);
   const reports = new Map();
   lectures.forEach((l) => { const rep = attendance.courseReport(l.id); if (rep) reports.set(l.id, rep); });
 
@@ -104,8 +104,8 @@ function levelSheet(levelNumValue) {
       cells.push(`${st.absencePct}%`);
       totalAbsent += st.absent;
       if (st.absencePct > worst) { worst = st.absencePct; worstStatus = st.status; }
-      if (st.status === 'deprived') worstStatus = 'deprived';
-      else if (st.status === 'warning' && worstStatus !== 'deprived') worstStatus = 'warning';
+      if (st.status === 'deprived' || st.status === 'withdrawn') worstStatus = 'deprived';
+      else if ((st.status === 'warn1' || st.status === 'warn2') && worstStatus !== 'deprived') worstStatus = st.status;
     });
     const label = (regulation.STATUS[worstStatus] || regulation.STATUS.ok).label;
     rows.push([i + 1, s.id, s.name, s.group_name || ''].concat(cells).concat([totalAbsent, worst, label]));

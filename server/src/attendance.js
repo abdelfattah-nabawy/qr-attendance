@@ -38,12 +38,13 @@ function setThreshold(value, actor) {
 }
 
 /* ---------- المواد ---------- */
-function lectureList() {
+function lectureList({ demoOnly = false } = {}) {
   return db.prepare(`SELECT l.*, u.name AS owner_name,
       (SELECT COUNT(*) FROM enrollments e WHERE e.lecture_id = l.id) AS roster_count,
       (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id) AS sessions_count,
       (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id AND s.status = 'closed') AS closed_count
     FROM lectures l LEFT JOIN users u ON u.id = l.owner_user_id
+    ${demoOnly ? 'WHERE l.is_demo = 1' : ''}
     ORDER BY l.code`).all();
 }
 
@@ -390,9 +391,9 @@ function courseReport(lectureId) {
 }
 
 /** كل المواد مع أرقام سريعة — لصفحة التقارير */
-function courseReportList() {
+function courseReportList({ demoOnly = false } = {}) {
   const limit = threshold();
-  return lectureList().map((l) => {
+  return lectureList({ demoOnly }).map((l) => {
     const closed = l.closed_count || 0;
     const rep = l.roster_count ? courseReport(l.id) : null;
     return {
@@ -503,8 +504,8 @@ function studentCourses(studentId) {
  * بيبني على courseReport (نِسب اللائحة على الخطة السنوية) وبيوصل كل صف بحالة الخطاب
  * المسجّلة في auto_warnings، فمفيش عدّاد غياب موازي.
  */
-function regulationReport({ lecture = null } = {}) {
-  const lectures = lecture ? [getLecture(lecture)].filter(Boolean) : lectureList();
+function regulationReport({ lecture = null, demoOnly = false } = {}) {
+  const lectures = lecture ? [getLecture(lecture)].filter(Boolean) : lectureList({ demoOnly });
   const auto = new Map();
   db.prepare('SELECT * FROM auto_warnings').all().forEach((w) => {
     auto.set(w.lecture_id + ':' + w.student_id + ':' + w.level, w);

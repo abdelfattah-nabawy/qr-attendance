@@ -135,6 +135,11 @@ function systemPage({ user, backup, backups, email, weekly, thresholds = null, n
       <div class="card-h"><h3>البيانات التجريبية</h3>
         <span class="pill">${demo ? `${demo.users} حساب · ${demo.students} طالب · ${demo.lectures} مادة` : '—'}</span></div>
       <div class="card-b">
+        <div class="alert alert-warn" style="margin-bottom:10px">
+          <b>تحذير:</b> البيانات التجريبية على <b>نفس قاعدة بيانات الكلية الحقيقية</b>. كل صف تجريبي معلّم
+          <span class="badge b-warn">تجريبي</span>، والحسابات التجريبية مسموح لها بالبيانات التجريبية بس
+          (السيرفر بيرفض أي كشف أو خطاب أو نسخة احتياطية أو تصدير على بيانات حقيقية).
+        </div>
         <p class="small muted">بيانات تجريبية لكل الأدوار (دكتور، منسق قسم، شئون، مدير شئون، عميد، وكيل، طالب) مع مادة وجلسات
           وحضور وأعذار. الحذف بيشيل التجريبي بس — الكشف الحقيقي ما بيتلمسش.</p>
         <div class="row" style="gap:10px">

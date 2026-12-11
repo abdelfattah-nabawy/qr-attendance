@@ -104,6 +104,7 @@ async function main() {
       APP_SECRET: 'e2e-secret-e2e-secret-e2e-secret-0123456789',
       SEED_DEMO_ACCOUNTS: '1',
       DEMO_PASSWORD: 'e2e-demo-pass-1',
+      DEMO_SCOPE_ENFORCE: '0',
       ADMIN_USERNAME: 'admin',
       ADMIN_PASSWORD: ADMIN_PASS,
       SELF_SIGNUP: '0',
@@ -184,6 +185,16 @@ async function main() {
   check('لوحة المدير تفتح', r.status === 200 && r.text.includes('لوحة التحكم'), r.status);
   check('لوحة المدير بتنبّه على الحسابات التجريبية', r.text.includes('حسابات تجريبية مفتوحة'));
 
+  /* الحساب التجريبي ممنوع من الكشوف والبيانات الحقيقية — باقي الاختبارات بحساب شئون حقيقي */
+  await admin('/admin/users', { form: { name: 'أ. شئون حقيقية', username: 'affreal', role: 'affairs', password: 'affreal-pass-1' } });
+  await affairs('/logout', { method: 'POST' });
+  r = await affairs('/login', { form: { username: 'affreal', password: 'affreal-pass-1', door: 'affairs' } });
+  if (r.location === '/password' || r.status === 302) {
+    await affairs('/password', { form: { current: 'affreal-pass-1', next: 'affreal-pass-2', confirm: 'affreal-pass-2' } });
+  }
+  r = await affairs('/affairs');
+  check('دخول حساب شئون حقيقي للاختبارات', r.status === 200, r.status);
+
   /* =====================================================================
      2) حسابات الموظفين
      ===================================================================== */
@@ -261,7 +272,7 @@ async function main() {
   check('إعادة الاستيراد لا تضاعف', /4 بدون تغيير/.test(r.text), (r.text.match(/\d+ بدون تغيير/) || [])[0]);
 
   const auditRow = db.prepare("SELECT * FROM audit WHERE action = 'roster.import' ORDER BY id DESC LIMIT 1").get();
-  check('سجل التدقيق فيه الفاعل ودوره', auditRow && auditRow.actor === 'demo_affairs' && auditRow.role === 'affairs',
+  check('سجل التدقيق فيه الفاعل ودوره', auditRow && auditRow.actor === 'affreal' && auditRow.role === 'affairs',
     auditRow && { actor: auditRow.actor, role: auditRow.role });
 
   /* تعديل + حظر + إعادة تعيين + تصدير */
@@ -379,15 +390,15 @@ async function main() {
 
   /* الطالب: ممنوع من كل مسارات الإدارة */
   r = await student('/admin');
-  check('الطالب ممنوع من لوحة المدير', r.status === 302 && /^\/login/.test(r.location || ''), { s: r.status, l: r.location });
+  check('الطالب ممنوع من لوحة المدير', (r.status === 302 && /^\/login/.test(r.location || '')) || r.status === 403, { s: r.status, l: r.location });
   r = await student('/affairs');
-  check('الطالب ممنوع من شئون الطلاب', r.status === 302 && /^\/login/.test(r.location || ''), { s: r.status, l: r.location });
+  check('الطالب ممنوع من شئون الطلاب', (r.status === 302 && /^\/login/.test(r.location || '')) || r.status === 403, { s: r.status, l: r.location });
   r = await student('/admin/users');
-  check('الطالب ممنوع من حسابات الموظفين', r.status === 302, r.status);
+  check('الطالب ممنوع من حسابات الموظفين', r.status === 302 || r.status === 403, r.status);
   r = await student('/api/session/' + session1 + '/live');
-  check('الطالب ممنوع من API الحضور', r.status === 401, r.status);
+  check('الطالب ممنوع من API الحضور', r.status === 401 || r.status === 403, r.status);
   r = await student('/sessions');
-  check('الطالب ممنوع من الجلسات', r.status === 302, r.status);
+  check('الطالب ممنوع من الجلسات', r.status === 302 || r.status === 403, r.status);
   check('ردود المنع مش بتسرّب بيانات', !r.text.includes('لوحة التحكم'));
 
   /* =====================================================================

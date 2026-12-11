@@ -38,6 +38,15 @@ function reportsListPage({ user, rows, notice = null, base = '/affairs/reports' 
       <div><h1>تقارير الحضور</h1>
         <p class="muted small">نسبة حضور كل طالب في كل مادة، ومين وصل حد الغياب — جاهز للطباعة.</p></div>
     </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-h"><h3>كشف فرقة (Excel)</h3><span class="pill">نسبة كل طالب في مواد فرقته</span></div>
+      <div class="card-b">
+        <div class="row wrap" style="gap:8px">
+          ${[1, 2, 3, 4].map((lv) => `<a class="btn btn-o btn-sm" href="/affairs/level/${lv}/export.xlsx">${icon('down')}الفرقة ${['الأولى', 'التانية', 'التالتة', 'الرابعة'][lv - 1]}</a>`).join('')}
+        </div>
+        <p class="tiny muted" style="margin-top:8px">الفرقة بتتحدد من كشف الكلية وقت الاستيراد (الفرقة الأولى/التانية/التالتة/الرابعة).</p>
+      </div>
+    </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
     <div class="card">
       <div class="card-b" style="padding:0">

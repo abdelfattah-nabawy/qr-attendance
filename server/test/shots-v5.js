@@ -1,4 +1,6 @@
 'use strict';
+/* الاختبارات بتلف الرحلة بحسابات تجريبية — عزل الحسابات التجريبية مغطّى في v14 */
+process.env.DEMO_SCOPE_ENFORCE = '0';
 /**
  * لقطات شاشة لصفحات v5 (تقارير + جدول + إشعارات) عبر Chrome headless + CDP.
  * التشغيل: node test/shots-v5.js    → اللقطات في /downloads/shots-v5

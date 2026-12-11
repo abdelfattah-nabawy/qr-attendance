@@ -1,4 +1,6 @@
 'use strict';
+/* الاختبارات بتلف الرحلة بحسابات تجريبية — عزل الحسابات التجريبية مغطّى في v14 */
+process.env.DEMO_SCOPE_ENFORCE = '0';
 /* تحقق إضافي: الطلاب أصحاب الأرقام القومية غير القياسية في الكشف الحقيقي يقدرون يدخلوا */
 const { spawn } = require('child_process');
 const fs = require('fs');

@@ -112,6 +112,7 @@ async function main() {
       APP_SECRET: 'affairs-secret-affairs-secret-0123456789',
       SEED_DEMO_ACCOUNTS: '1',
       DEMO_PASSWORD: 'aff-demo-pass-1',
+      DEMO_SCOPE_ENFORCE: '0',
       ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: ADMIN_PASS,
       SELF_SIGNUP: '0', NATIONAL_ID_MODE: 'last4', NODE_ENV: 'development', MAIL_MODE: 'dev'
     }),

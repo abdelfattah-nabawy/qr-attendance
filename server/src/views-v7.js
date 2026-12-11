@@ -169,7 +169,7 @@ function affairsDeprivedPage({ user, reports = [], filters = {}, notice = null, 
     body: `
     <div class="page-head">
       <div><h1>الحرمان والإنذارات</h1>
-        <p class="muted small">النسبة محسوبة بالغياب: إنذار من ${filters.warn}% وحرمان من ${filters.deprive}% — الغياب المعذور مش داخل في الحساب.</p></div>
+        <p class="muted small">النسبة محسوبة بالغياب على خطة المادة: إنذار أول من ${filters.warn1}%، إنذار تاني من ${filters.warn2}%، وحرمان من ${filters.deprive}% — الغياب المعذور مش داخل في الحساب.</p></div>
     </div>
     ${noticeBar(notice, error)}
     ${blocks || '<div class="card"><div class="card-b muted">مفيش مواد لسه.</div></div>'}`

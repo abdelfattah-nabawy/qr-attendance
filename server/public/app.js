@@ -174,8 +174,17 @@
       }
       const undo = e.target.closest('[data-undo]');
       if (undo) {
-        await fetch('/api/session/' + sid + '/mark/' + encodeURIComponent(undo.getAttribute('data-undo')), { method: 'DELETE' });
-        toast('تم إلغاء التسجيل'); live(); return;
+        const reason = prompt('سبب إلغاء التسجيل؟ (مطلوب — بيتسجل في سجل التغييرات)');
+        if (reason === null) return;
+        if (!reason.trim()) { toast('لازم تكتب سبب الإلغاء', 'err'); return; }
+        const res = await fetch('/api/session/' + sid + '/mark/' + encodeURIComponent(undo.getAttribute('data-undo')), {
+          method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: reason.trim() })
+        });
+        let d = {};
+        try { d = await res.json(); } catch (err) { /* رد مش JSON */ }
+        const ok = res.ok && d.ok;
+        toast(ok ? 'تم إلغاء التسجيل' : (d.error || 'تعذّر إلغاء التسجيل'), ok ? null : 'err');
+        live(); return;
       }
       const tog = e.target.closest('[data-toggle]');
       if (tog) {

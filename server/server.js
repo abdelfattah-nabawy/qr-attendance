@@ -59,6 +59,54 @@ app.use(express.urlencoded({ extended: true, limit: '12mb' }));
 app.use(express.json({ limit: '12mb' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use(attachUser(db));
+
+/* =======================================================================
+   حدود الحساب التجريبي: بيشتغل على البيانات التجريبية بس — إنفاذ من السيرفر
+   ======================================================================= */
+const isDemoLecture = (lectureId) => {
+  const row = lectureId ? db.prepare('SELECT is_demo FROM lectures WHERE id = ?').get(Number(lectureId)) : null;
+  return !!(row && Number(row.is_demo) === 1);
+};
+const demoScoped = (req) => process.env.DEMO_SCOPE_ENFORCE !== '0'
+  && !!(req && req.user && Number(req.user.is_demo) === 1);
+const DEMO_EXPORT_PATH = /\.(xlsx|pdf|csv)$/i;
+const DEMO_STAFF_ALLOW = [
+  /^\/faculty$/, /^\/sessions$/, /^\/timetable$/, /^\/dept(\/.*)?$/, /^\/courses$/, /^\/courses\/\d+$/,
+  /^\/session\/[^/]+$/, /^\/session\/[^/]+\/(screen|kiosk)$/, /^\/api\/session\/[^/]+(\/.*)?$/,
+  /^\/affairs$/, /^\/affairs\/attendance$/, /^\/affairs\/attendance\/[^/]+$/, /^\/affairs\/warnings$/,
+  /^\/affairs\/deprived$/, /^\/affairs\/reports$/, /^\/affairs\/reports\/\d+$/, /^\/me$/, /^\/notifications$/
+];
+
+function demoDenied(req, res, message) {
+  if (isApi(req)) return res.status(403).json({ ok: false, reason: 'demo_scope', error: message });
+  return res.status(403).send(V.errorPage({ user: req.user, code: 403, message }));
+}
+
+function demoGuard(req, res, next) {
+  /* الاختبارات اللي بتلف الرحلة كلها بحساب تجريبي بتقفل الإنفاذ صراحةً؛ الافتراضي مفعّل دايمًا */
+  if (process.env.DEMO_SCOPE_ENFORCE === '0') return next();
+  const demoStaff = !!(req.user && demoScoped(req));
+  const demoStudent = !!(req.student && Number(req.student.is_demo) === 1);
+  if (!demoStaff && !demoStudent) return next();
+  const p = req.path;
+  if (p === '/' || p === '/healthz' || p === '/logout' || p === '/student/logout'
+    || p === '/password' || p === '/me/password') return next();
+  if (DEMO_EXPORT_PATH.test(p) || /\/export\b/.test(p)) {
+    return demoDenied(req, res, 'الحساب التجريبي مش بيصدّر كشوف — التصدير على البيانات الحقيقية بس.');
+  }
+  if (demoStudent) {
+    if (/^\/me(\/notifications)?$/.test(p) || /^\/me\/notifications\/[^/]+$/.test(p) || p === '/code' || /^\/c\//.test(p)) return next();
+    return demoDenied(req, res, 'الحساب التجريبي بيشوف صفحته هو بس.');
+  }
+  if (/^\/admin(\/|$)/.test(p)) return demoDenied(req, res, 'الحساب التجريبي مش بيفتح صفحات إدارة النظام أو النسخ الاحتياطي.');
+  if (/^\/affairs\/(roster|letters|students)/.test(p) || /^\/audit/.test(p)) {
+    return demoDenied(req, res, 'الحساب التجريبي مش بيفتح كشوف أو خطابات أو بيانات طلبة حقيقيين.');
+  }
+  if (DEMO_STAFF_ALLOW.some((r) => r.test(p))) return next();
+  return demoDenied(req, res, 'الحساب التجريبي مخصص للبيانات التجريبية بس — الشاشة دي على البيانات الحقيقية.');
+}
+app.use(demoGuard);
+
 app.use(attachDevice());
 /* فحص الجدول عند الطلب — مرة كل دقيقة بالكتير (لو الاستضافة كانت نايمة وصحيت) */
 app.use((req, res, next) => { TT.onDemand(); next(); });
@@ -478,15 +526,17 @@ app.post('/student/logout', (req, res) => {
 /* ---------- حسابي ---------- */
 app.get('/me', requireStudent, (req, res) => {
   const student = reloadStudent(req.student.id);
-  const attended = db.prepare('SELECT COUNT(*) n FROM attendance WHERE student_id = ?').get(student.id).n;
-  const total = db.prepare('SELECT COUNT(*) n FROM sessions').get().n;
+  /* النسبة على مواد الطالب نفسه، مش على كل جلسات الكلية */
+  const myCourses = ATT.studentCourses(student.id);
+  const attended = myCourses.reduce((n, c) => n + (Number(c.present) || 0), 0);
+  const total = myCourses.reduce((n, c) => n + (Number(c.total) || 0), 0);
   const records = db.prepare(`SELECT a.checked_at, a.method, s.title, s.hall, s.opened_at, l.code AS lecture_code
     FROM attendance a JOIN sessions s ON s.id = a.session_id LEFT JOIN lectures l ON l.id = s.lecture_id
     WHERE a.student_id = ? ORDER BY a.checked_at DESC LIMIT 100`).all(student.id);
   const inbox = N.forStudent(student.id, { limit: 5 });
   res.send(VStu.mePage({
     student: { ...student, statusHint: S.statusHint(student.status), nationalMasked: S.maskNationalId(student) },
-    courses: ATT.studentCourses(student.id),
+    courses: myCourses,
     stats: { attended, total, pct: total ? Math.round((attended / total) * 100) : 0 },
     records,
     unread: inbox.unread,
@@ -806,7 +856,7 @@ app.get('/affairs/warnings', studentAdmin, (req, res) => {
   const lectureFilter = req.query.lecture ? Number(req.query.lecture) : null;
   res.send(VAff.affairsWarningsPage({
     user: req.user,
-    report: ATT.regulationReport({ lecture: lectureFilter }),
+    report: ATT.regulationReport({ lecture: lectureFilter, demoOnly: demoScoped(req) }),
     autoWarnings: AUTO.list({ lectureId: lectureFilter, limit: 200 }),
     lectureFilter,
     notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null,
@@ -815,12 +865,15 @@ app.get('/affairs/warnings', studentAdmin, (req, res) => {
 });
 
 app.get('/affairs/warnings/export.csv', studentAdmin, (req, res) => {
-  const rep = ATT.regulationReport({ lecture: req.query.lecture ? Number(req.query.lecture) : null });
+  const rep = ATT.regulationReport({ lecture: req.query.lecture ? Number(req.query.lecture) : null, demoOnly: demoScoped(req) });
   csvSend(res, 'absence-warnings.csv', ATT.regulationCsvRows(rep));
 });
 
 /* محرك واحد للإنذارات: النِسب من اللائحة (auto-warnings) — مفيش عدّاد غياب تاني */
 app.post('/affairs/warnings/:lectureId/issue-all', studentAdmin, (req, res) => {
+  if (demoScoped(req) && !isDemoLecture(req.params.lectureId)) {
+    return demoDenied(req, res, 'الحساب التجريبي مش بيصدر خطابات على مواد حقيقية.');
+  }
   const out = AUTO.run(req.params.lectureId, req.user);
   if (!out || out.ok === false) {
     return res.redirect(warningsRedirect(req.params.lectureId, { e: (out && out.error) || 'تعذّر إصدار الخطابات.' }));
@@ -832,6 +885,9 @@ app.post('/affairs/warnings/:lectureId/issue-all', studentAdmin, (req, res) => {
 });
 
 app.post('/affairs/warnings/:lectureId/:studentId/issue', studentAdmin, (req, res) => {
+  if (demoScoped(req) && !isDemoLecture(req.params.lectureId)) {
+    return demoDenied(req, res, 'الحساب التجريبي مش بيصدر خطابات على مواد حقيقية.');
+  }
   const out = AUTO.run(req.params.lectureId, req.user);
   if (!out || out.ok === false) {
     return res.redirect(warningsRedirect(req.params.lectureId, { e: (out && out.error) || 'تعذّر إصدار الخطاب.' }));
@@ -1382,6 +1438,9 @@ app.post('/timetable', teaching, (req, res) => {
   if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
     return res.redirect('/timetable?e=' + encodeURIComponent('الجدول ده لمادة مش مسندة لحسابك.'));
   }
+  if (demoScoped(req) && !isDemoLecture(lecture.id)) {
+    return res.redirect('/timetable?e=' + encodeURIComponent('الحساب التجريبي بيضيف مواعيد لمواد تجريبية بس.'));
+  }
   const result = TT.addSlot({
     lectureId: lecture.id,
     dayOfWeek: req.body.day_of_week,
@@ -1423,7 +1482,8 @@ function myLectures(user) {
     return db.prepare(`SELECT l.*, u.name AS owner_name,
         (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id) AS sessions_count,
         (SELECT COUNT(*) FROM lecture_teachers t WHERE t.lecture_id = l.id) AS teachers_count
-      FROM lectures l LEFT JOIN users u ON u.id = l.owner_user_id ORDER BY l.code`).all();
+      FROM lectures l LEFT JOIN users u ON u.id = l.owner_user_id
+      ${demoScoped({ user }) ? 'WHERE l.is_demo = 1' : ''} ORDER BY l.code`).all();
   }
   /* عضو هيئة التدريس: كل مادة مسند لها — أساسي أو مشارك */
   return db.prepare(`SELECT l.*, u.name AS owner_name,
@@ -1485,6 +1545,9 @@ app.get('/sessions', teaching, (req, res) => {
     sql += ' AND (s.created_by = ? OR EXISTS (SELECT 1 FROM lecture_teachers t WHERE t.lecture_id = s.lecture_id AND t.user_id = ?))';
     params.push(req.user.id, req.user.id);
   }
+  if (demoScoped(req)) {
+    sql += ' AND s.lecture_id IN (SELECT id FROM lectures WHERE is_demo = 1)';
+  }
   if (lecture) { sql += ' AND s.lecture_id = ?'; params.push(lecture); }
   if (q) { sql += ' AND (s.title LIKE ? OR s.hall LIKE ?)'; params.push('%' + q + '%', '%' + q + '%'); }
   sql += ' ORDER BY s.opened_at DESC LIMIT 200';
@@ -1504,6 +1567,12 @@ app.post('/sessions', teaching, (req, res) => {
   if (!lecture) return res.status(400).send(V.errorPage({ user: req.user, code: 400, message: 'المادة غير موجودة.' }));
   if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
     return forbidden(req, res, 'المادة دي مش مسندة لحسابك — بتفتح جلسات لموادك أنت بس.');
+  }
+  if (demoScoped(req) && !isDemoLecture(lecture.id)) {
+    return forbidden(req, res, 'الحساب التجريبي بيفتح جلسات على المواد التجريبية بس.');
+  }
+  if (demoScoped(req) && !isDemoLecture(lecture.id)) {
+    return forbidden(req, res, 'الحساب التجريبي بيفتح جلسات على المواد التجريبية بس.');
   }
   const id = T.randomId(6);
   const settings = JSON.stringify({
@@ -1566,6 +1635,9 @@ function loadOwnSession(req, res, next) {
   }
   if (!canManageSession(req.user, session)) {
     return forbidden(req, res, 'الجلسة دي مش بتاعتك — كل عضو هيئة تدريس بيشوف جلساته هو بس.');
+  }
+  if (req.user && demoScoped(req) && !isDemoLecture(session.lecture_id)) {
+    return forbidden(req, res, 'الجلسة دي على مادة حقيقية — الحساب التجريبي بيشتغل على المواد التجريبية بس.');
   }
   req.sessionRow = session;
   next();

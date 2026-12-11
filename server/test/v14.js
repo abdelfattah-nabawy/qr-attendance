@@ -63,7 +63,7 @@ async function main() {
       PORT: String(PORT), DATABASE_PATH: DB, APP_SECRET: SECRET,
       ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: ADMIN_PASS, SELF_SIGNUP: '0',
       NATIONAL_ID_MODE: 'last4', NODE_ENV: 'development', NOTIFY_EMAIL: '0',
-      BACKUP_ENABLED: '0', SEED_DEMO_ACCOUNTS: '0', PUBLIC_URL: BASE,
+      BACKUP_ENABLED: '0', SEED_DEMO_ACCOUNTS: '1', DEMO_PASSWORD: 'v14-demo-pass-1', PUBLIC_URL: BASE,
       TIMETABLE_TICK_SECONDS: '2', TIMETABLE_GRACE_MINUTES: '40'
     }),
     stdio: ['ignore', 'pipe', 'pipe']
@@ -239,6 +239,107 @@ async function main() {
   check('خروج الطالب بيرجّع للرئيسية', r.status === 302 && r.location === '/', r.location);
   const afterStu = await stu('/me');
   check('جلسة الطالب اتقفلت', afterStu.status === 302, afterStu.status);
+
+  /* ---------------- 7) تدقيق مستوى ٢ ---------------- */
+  console.log('\n٧) مستوى ٢ من التدقيق');
+
+  /* ٦) نسبة «حسابي» على مواد الطالب */
+  const ATT = require('../src/attendance');
+  const mine = ATT.studentCourses('20240002');
+  const expTotal = mine.reduce((n, c) => n + (Number(c.total) || 0), 0);
+  const expAttended = mine.reduce((n, c) => n + (Number(c.present) || 0), 0);
+  const expPct = expTotal ? Math.round((expAttended / expTotal) * 100) : 0;
+  const allSessions = db.prepare('SELECT COUNT(*) n FROM sessions').get().n;
+  const stu2 = client();
+  await stu2('/student/login', { form: { academic_number: '20240002', national_id: 'Stu-v14-pass-1' } });
+  const mePage = await stu2('/me');
+  check('حسابي بيحسب على مواد الطالب', expTotal > 0 && allSessions > expTotal, { expTotal, allSessions });
+  check('والنسبة في الصفحة على نفس الأساس', mePage.status === 200 && mePage.text.includes(`${expPct}%`), mePage.status);
+
+  /* ٧) إلغاء التسجيل: سبب مطلوب + رد حقيقي */
+  const noReason = await admin('/api/session/' + s1 + '/mark/20240001', { method: 'DELETE', json: {} });
+  check('إلغاء بدون سبب مرفوض ٤٠٠', noReason.status === 400, noReason.status);
+  const withReason = await admin('/api/session/' + s1 + '/mark/20240001', { method: 'DELETE', json: { reason: 'سجل بالغلط' } });
+  check('وبسبب بيتم الإلغاء', withReason.status === 200 && withReason.text.includes('"ok":true'), withReason.text.slice(0, 80));
+  check('والسبب محفوظ في سجل الإلغاءات',
+    !!db.prepare('SELECT id FROM attendance_voids WHERE session_id = ? AND student_id = ?').get(s1, '20240001'));
+
+  /* ٨) كشف Excel: عتبات بالنِسب الصح */
+  const XLSX = require('xlsx');
+  const XP = require('../src/exports');
+  const sheet = XP.attendanceSheet(lecture.id);
+  const wb = XLSX.read(sheet.file, { type: 'buffer' });
+  const flat = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 }).map((r) => r.join(' ')).join(' | ');
+  check('كشف Excel فيه عتبة الإنذار الأول', flat.includes('عتبة الإنذار الأول') && flat.includes('10%'), flat.slice(0, 160));
+  check('ومفيش undefined في العتبات', !flat.includes('undefined'), flat.slice(0, 160));
+
+  /* ٩) صفحة الحرمان: حقول العتبات الصح */
+  const dep = await admin('/affairs/deprived');
+  check('صفحة الحرمان بتعرض العتبات', dep.status === 200 && dep.text.includes('إنذار أول من 10%') && dep.text.includes('25%'), dep.status);
+  check('ومفيش undefined في العتبات', !dep.text.includes('undefined%'));
+
+  /* ١٠) كشف الفرقة: بالفرقة الحقيقية مش كل الكلية */
+  await admin('/lectures', { form: { code: 'NUR-503', name: 'مادة الفرقة الأولى' } });
+  const lec3 = db.prepare("SELECT * FROM lectures WHERE code = 'NUR-503'").get();
+  const ROSTER3 = csv([['academic_number', 'name', 'level', 'national_id'], ['20240010', 'طالب فرقة أولى', 'الفرقة الأولى — أ', '30001011234591']]);
+  await admin('/affairs/roster/import', { form: { lecture_id: String(lec3.id), csv: ROSTER3, filename: 'v14c.csv' } });
+  check('الفرقة اتكتبت على الطالب من الكشف',
+    Number((db.prepare("SELECT level FROM students WHERE id = '20240010'").get() || {}).level) === 1,
+    db.prepare("SELECT level FROM students WHERE id = '20240010'").get());
+  const lvl1 = XP.levelSheet('الفرقة الأولى');
+  const wb1 = XLSX.read(lvl1.file, { type: 'buffer' });
+  const lvlText = XLSX.utils.sheet_to_json(wb1.Sheets[wb1.SheetNames[0]], { header: 1 }).map((r) => r.join(' ')).join(' | ');
+  check('كشف الفرقة الأولى فيه طالبها', lvlText.includes('20240010'), lvlText.slice(0, 120));
+  check('ومش فيه طلبة فرق تانية', !lvlText.includes('20240001') && !lvlText.includes('20240002'));
+  check('والحالة من اللائحة مش warning', !lvlText.includes('warning'));
+
+  /* ---------------- 8) عزل الحسابات التجريبية ---------------- */
+  console.log('\n٨) عزل الحسابات التجريبية');
+  const demoAff = client();
+  let dr = await demoAff('/login', { form: { username: 'demo_affairs', password: 'v14-demo-pass-1', door: 'affairs' } });
+  check('دخول شئون تجريبي', dr.status === 302, dr.status);
+  const realLecture = lecture.id;
+  const rosterCsv = await demoAff('/affairs/roster/' + realLecture + '/export.csv');
+  check('شئون تجريبي ممنوع من تصدير كشف حقيقي', rosterCsv.status === 403, rosterCsv.status);
+  const realLetter = db.prepare('SELECT id FROM letters WHERE student_id = ? ORDER BY id DESC').get('20240002');
+  const letterTry = await demoAff('/affairs/letters/' + (realLetter ? realLetter.id : 1) + '.pdf');
+  check('وممنوع من خطاب طالب حقيقي', letterTry.status === 403, letterTry.status);
+  const sysTry = await demoAff('/admin/system');
+  check('وممنوع من صفحة النظام والنسخ', sysTry.status === 403, sysTry.status);
+  const setupTry = await demoAff('/admin/setup-links');
+  check('وممنوع من روابط الإعداد', setupTry.status === 403, setupTry.status);
+  const auditTry = await demoAff('/audit');
+  check('وممنوع من سجل التغييرات', auditTry.status === 403, auditTry.status);
+  const xlsxTry = await demoAff('/courses/' + realLecture + '/export.xlsx');
+  check('وممنوع من تصدير Excel', xlsxTry.status === 403, xlsxTry.status);
+  const pdfTry = await demoAff('/courses/' + realLecture + '/deprived.pdf');
+  check('وممنوع من تصدير PDF', pdfTry.status === 403, pdfTry.status);
+  const demoWarn = await demoAff('/affairs/warnings');
+  check('لكن صفحة الإنذارات التجريبية تفتح', demoWarn.status === 200, demoWarn.status);
+  check('وفيها المادة التجريبية بس', demoWarn.text.includes('DEMO-101') && !demoWarn.text.includes('NUR-501'), demoWarn.status);
+
+  const demoDoc = client();
+  await demoDoc('/login', { form: { username: 'demo_doctor', password: 'v14-demo-pass-1', door: 'faculty' } });
+  const openReal = await demoDoc('/sessions', { form: { lecture_id: String(realLecture), title: 'جلسة على مادة حقيقية', kind: 'نظري', hours: '2' } });
+  check('دكتور تجريبي ممنوع يفتح جلسة على مادة حقيقية', openReal.status === 403, openReal.status);
+  const realSession = db.prepare('SELECT id FROM sessions WHERE lecture_id = ? ORDER BY id DESC').get(realLecture);
+  const peek = await demoDoc('/session/' + realSession.id);
+  check('وممنوع يفتح جلسة حقيقية', peek.status === 403, peek.status);
+  const demoFac = await demoDoc('/faculty');
+  check('لكن لوحة الدكتور التجريبي تفتح', demoFac.status === 200, demoFac.status);
+  const demoSessions = await demoDoc('/sessions');
+  check('وقائمة جلساته تجريبية بس', demoSessions.status === 200 && !demoSessions.text.includes('NUR-501'), demoSessions.status);
+
+  const demoStu = client();
+  await demoStu('/student/login', { form: { academic_number: '99900001', national_id: '30101019900011' } });
+  const demoMe = await demoStu('/me');
+  check('الطالب التجريبي يشوف صفحته', demoMe.status === 200 || demoMe.status === 302, demoMe.status);
+  const otherPage = await demoStu('/affairs/students/20240002');
+  check('وممنوع من صفحة طالب تاني', otherPage.status === 403 || otherPage.status === 302, otherPage.status);
+
+  /* الحسابات الحقيقية ما اتقفلتش */
+  const adminExport = await admin('/courses/' + realLecture + '/export.xlsx');
+  check('المدير لسه بيصدّر عادي', adminExport.status === 200, adminExport.status);
 
   /* الرئيسية فيها الأبواب الأربعة */
   const home = await (await fetch(BASE + '/')).text();

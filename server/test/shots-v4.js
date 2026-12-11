@@ -1,4 +1,6 @@
 'use strict';
+/* الاختبارات بتلف الرحلة بحسابات تجريبية — عزل الحسابات التجريبية مغطّى في v14 */
+process.env.DEMO_SCOPE_ENFORCE = '0';
 /* لقطات شاشة لصفحات شئون الطلاب الجديدة (v4) — Chrome headless + CDP */
 const { spawn } = require('child_process');
 const fs = require('fs');
