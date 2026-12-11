@@ -1,0 +1,51 @@
+# نشر حضور على Render — Blueprint جاهز (الخطة المجانية)
+# التطبيق نفسه في مجلد server/، والنسخة الثابتة (GitHub Pages) في جذر المستودع زي ما هي.
+#
+# ملاحظة مهمة: الخطة المجانية في Render مفيش فيها قرص دائم، فقاعدة SQLite
+# بتتصفّر مع كل نشر أو إعادة تشغيل/إعادة نشر. ده مقبول للتجربة بس،
+# وللاستخدام الحقيقي: غيّر plan إلى starter وأضف disk زي ما هو موضّح تحت.
+services:
+  - type: web
+    name: hudoor-attendance
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.11.0
+      - key: TZ
+        value: Africa/Cairo
+      # مفتاح توقيع الجلسات — Render يولّده عشوائيًا عند أول نشر
+      - key: APP_SECRET
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: admin
+      # كلمة مرور المدير — Render يطلبها في شاشة الإنشاء، ومش بتتحفظ في المستودع
+      - key: ADMIN_PASSWORD
+        sync: false
+      # الرقم القومي: بصمة + آخر ٤ أرقام فقط (لا يُخزَّن كاملًا)
+      - key: NATIONAL_ID_MODE
+        value: last4
+      # حسابات التجربة (123456789) — تظهر في اللوحة بشارة «تجريبي» وتتحذف بضغطة
+      - key: SEED_DEMO_ACCOUNTS
+        value: "1"
+      # رابط النسخة التجريبية الثابتة (زر «نسخة تجريبية» في صفحة البداية)
+      - key: DEMO_URL
+        value: https://abdelfattah-nabawy.github.io/qr-attendance/
+      # التسجيل الذاتي بالبريد مغلق: الحسابات من كشف الكلية
+      - key: SELF_SIGNUP
+        value: "0"
+    # للاستخدام الحقيقي (خطة starter أو أعلى): شيل التعليق عن السطور دي
+    # disk:
+    #   name: hudoor-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # وأضف:
+    #   - key: DATABASE_PATH
+    #     value: /var/data/hudoor.db

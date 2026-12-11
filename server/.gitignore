@@ -1,0 +1,20 @@
+node_modules/
+data/
+data/*.db
+data/*.db-*
+.env
+npm-debug.log*
+.DS_Store
+
+# ------------------------------------------------------------------
+# ملفات كشوف الطلاب الحقيقية: بيانات شخصية — ممنوع ترفعها على GitHub
+# الاستيراد يتم من لوحة الإدارة وقت التشغيل فقط.
+# ------------------------------------------------------------------
+students_import*.csv
+students_import*.xlsx
+roster*.csv
+roster*.xlsx
+roster*.xls
+*-students.csv
+students*.csv
+!test/fixtures/*.csv

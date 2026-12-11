@@ -1,0 +1,226 @@
+'use strict';
+/** صفحات الطالب: الدخول بالرقم الجامعي + الرقم القومي، وحسابي. */
+const { esc, icon, fmtTime, fmtDayShort, statusBadge } = require('./views');
+const config = require('./config');
+
+function authShell({ title, body }) {
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>${esc(title)} · حضور</title><link rel="stylesheet" href="/app.css"></head>
+<body class="login-body">
+<div class="login-wrap wide-auth">
+  <div class="login-brand"><span class="brand-mark" style="width:46px;height:46px;border-radius:14px">${icon('qr')}</span>
+    <div><b style="font-size:20px">حضور</b><div class="tiny muted">حساب الطالب · كلية التمريض</div></div></div>
+  <div class="card login-card">
+    <div class="card-b">${body}</div>
+  </div>
+  <p class="tiny muted center" style="margin-top:14px">حضور · نظام حضور المحاضرات بالـ QR</p>
+</div>
+</body></html>`;
+}
+
+const errBox = (errors) => (errors && errors.length
+  ? `<div class="alert alert-err">${icon('alert')}<div>${errors.map((e) => `<div>${esc(e)}</div>`).join('')}</div></div>`
+  : '');
+
+function studentLoginPage({ next = '', error = null, academic = '', notice = null }) {
+  const nextQ = next ? '?next=' + encodeURIComponent(next) : '';
+  return authShell({
+    title: 'دخول الطالب',
+    body: `
+      <h1 style="font-size:20px;margin-bottom:4px">دخول الطالب</h1>
+      <p class="small muted" style="margin-bottom:16px">بالرقم الجامعي والرقم القومي. حسابك جاهز من كشف الكلية — مش محتاج تسجّل.</p>
+      ${error ? errBox([error]) : ''}
+      ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
+      <form method="post" action="/student/login" class="stu-form">
+        <input type="hidden" name="next" value="${esc(next)}">
+        <div class="field"><label>الرقم الجامعي</label>
+          <input name="academic_number" value="${esc(academic)}" inputmode="numeric" pattern="[0-9]*" maxlength="14" required autofocus placeholder="20230011"></div>
+        <div class="field"><label>الرقم القومي (١٤ رقمًا)</label>
+          <input name="national_id" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="14" required
+            autocomplete="off" placeholder="3xxxxxxxxxxxxx" dir="ltr">
+          <span class="hint">نفس الرقم المكتوب في كارت الكلية. مش بنطلبه منك في أي مكان تاني.</span></div>
+        <button class="btn btn-p btn-lg btn-block" type="submit">دخول</button>
+      </form>
+      <div class="auth-alt tiny muted">مش لاقي رقمك في الكشف أو الرقم القومي مرفوض؟ راجع شؤون الطلاب.</div>
+      ${config.selfSignup ? `<div class="auth-alt">أول مرة؟ <a href="/signup${nextQ}">إنشاء حساب</a></div>` : ''}`
+  });
+}
+
+function signupPage({ values = {}, errors = [], next = '', groups = [] }) {
+  const v = (k) => esc(values[k] == null ? '' : values[k]);
+  return authShell({
+    title: 'إنشاء حساب طالب',
+    body: `
+      <h1 style="font-size:20px;margin-bottom:4px">إنشاء حساب طالب</h1>
+      <p class="small muted" style="margin-bottom:16px">سجّل بياناتك، وبعد تأكيد بريدك وموافقة الإدارة تقدر تسجّل حضورك.</p>
+      ${errBox(errors)}
+      <form method="post" action="/signup" class="stu-form">
+        <input type="hidden" name="next" value="${esc(next)}">
+        <div class="field"><label>الاسم بالكامل</label>
+          <input name="name" value="${v('name')}" required autocomplete="name" placeholder="مريم أحمد عبد الله"></div>
+        <div class="auth-grid">
+          <div class="field"><label>الرقم الجامعي</label>
+            <input name="academic_number" value="${v('academic_number')}" inputmode="numeric" pattern="[0-9]*" maxlength="14" required></div>
+          <div class="field"><label>الفرقة / المجموعة</label>
+            <input name="group_name" value="${v('group_name')}" list="groups" required placeholder="الفرقة الثانية — أ">
+            <datalist id="groups">${groups.map((g) => `<option value="${esc(g)}"></option>`).join('')}</datalist></div>
+        </div>
+        <div class="field"><label>الرقم القومي (١٤ رقمًا)</label>
+          <input name="national_id" value="${v('national_id')}" inputmode="numeric" pattern="[0-9]*" maxlength="14" required autocomplete="off">
+          <span class="hint">${config.nationalIdMode === 'full'
+            ? 'هذه النسخة محفوظة بطلب الكلية لتخزين الرقم كاملًا.'
+            : 'بنحفظ آخر ٤ أرقام فقط لأغراض التحقق، والباقي بيتشال نهائيًا.'}</span></div>
+        <div class="field"><label>البريد الإلكتروني</label>
+          <input name="email" type="email" value="${v('email')}" required autocomplete="email" dir="ltr"></div>
+        <label class="check"><input type="checkbox" name="consent" value="1"${values.consent ? ' checked' : ''}>
+          <span>أوافق على تسجيل بياناتي لاستخدامها في حضور المحاضرات فقط.</span></label>
+        <button class="btn btn-p btn-lg btn-block" type="submit">إنشاء الحساب وإرسال الرمز</button>
+      </form>
+      <div class="auth-alt">عندك حساب؟ <a href="/student/login${next ? '?next=' + encodeURIComponent(next) : ''}">تسجيل الدخول</a></div>`
+  });
+}
+
+function verifyPage({ email, next = '', error = null, info = null, retryAfter = 0 }) {
+  return authShell({
+    title: 'تأكيد البريد',
+    body: `
+      <h1 style="font-size:20px;margin-bottom:4px">تأكيد البريد الإلكتروني</h1>
+      <p class="small muted" style="margin-bottom:16px">بعتنالك رمز من ٦ أرقام على <b dir="ltr">${esc(email)}</b>. الرمز صالح ١٥ دقيقة.</p>
+      ${error ? errBox([error]) : ''}
+      ${info ? `<div class="alert alert-ok">${icon('check')}<span>${esc(info)}</span></div>` : ''}
+      <form method="post" action="/verify" class="stu-form">
+        <input type="hidden" name="email" value="${esc(email)}">
+        <input type="hidden" name="next" value="${esc(next)}">
+        <div class="field"><label>رمز التحقق</label>
+          <input name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" required autofocus class="code-input" placeholder="000000" dir="ltr"></div>
+        <button class="btn btn-p btn-lg btn-block" type="submit">تأكيد الحساب</button>
+      </form>
+      <form method="post" action="/verify/resend" class="auth-alt" style="margin-top:14px">
+        <input type="hidden" name="email" value="${esc(email)}">
+        <input type="hidden" name="next" value="${esc(next)}">
+        <span class="small muted">ما وصلكش الرمز؟</span>
+        <button class="btn btn-g btn-sm" type="submit"${retryAfter > 0 ? ' disabled' : ''}>${retryAfter > 0 ? `أعد المحاولة بعد ${retryAfter} ثانية` : 'إرسال رمز جديد'}</button>
+      </form>`
+  });
+}
+
+function studentShell({ title, student, body }) {
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>${esc(title)} · حضور</title><link rel="stylesheet" href="/app.css"></head>
+<body class="checkin-body">
+<div class="stu-wrap">
+  <div class="stu-top"><div class="brand"><span class="brand-mark" style="width:34px;height:34px;border-radius:10px">${icon('qr')}</span>
+    <span style="font-size:15px">حضور<small>كلية التمريض</small></span></div></div>
+  <div class="stu-main"><div style="width:min(560px,100%)">${body}</div></div>
+  <div class="stu-foot">
+    <a href="/me">حسابي</a> · <a href="/code">إدخال كود حضور</a>
+    <form method="post" action="/student/logout" style="display:inline"><button class="btn btn-g btn-sm" type="submit">خروج</button></form>
+  </div>
+</div>
+</body></html>`;
+}
+
+function mePage({ student, stats, records, notice = null, error = null }) {
+  const rows = records.map((r) => `
+    <tr>
+      <td><div class="cell-main">${esc(r.title)}</div><div class="cell-sub">${esc(r.lecture_code || '')} · ${esc(r.hall || '')}</div></td>
+      <td class="nowrap">${fmtDayShort(r.opened_at)}<div class="cell-sub">${fmtTime(r.checked_at)}</div></td>
+      <td class="nowrap">${r.method === 'manual' ? '<span class="badge b-warn">يدوي</span>' : '<span class="badge b-ok">QR</span>'}</td>
+    </tr>`).join('');
+
+  return studentShell({
+    title: 'حسابي',
+    student,
+    body: `
+    <div class="stu-card">
+      <div class="stu-head"><div class="in">
+        <div class="lect">حساب الطالب</div>
+        <h2>${esc(student.name)}</h2>
+        <div class="meta">
+          <span>${icon('user')}${esc(student.id)}</span>
+          <span>${icon('book')}${esc(student.group_name || '—')}</span>
+          <span>${icon('shield')}الرقم القومي: ${esc(student.nationalMasked || '—')}</span>
+        </div>
+      </div></div>
+      <div class="stu-body">
+        <div class="row spread" style="margin-bottom:12px">
+          <div>${statusBadge(student.status)}</div>
+          <div class="tiny muted">${student.last_login_at ? 'آخر دخول ' + fmtDayShort(student.last_login_at) + ' ' + fmtTime(student.last_login_at) : 'أول دخول'}</div>
+        </div>
+        <p class="small muted" style="margin-bottom:14px">${esc(student.statusHint || '')}</p>
+        <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+          <div class="stat ok"><div class="k">حضرت</div><div class="v num">${stats.attended}</div></div>
+          <div class="stat"><div class="k">جلسات الكلية</div><div class="v num">${stats.total}</div></div>
+          <div class="stat acc"><div class="k">النسبة</div><div class="v num">${stats.pct}<small>%</small></div>
+            <div class="bar"><i style="width:${stats.pct}%"></i></div></div>
+        </div>
+        ${student.status === 'active' ? `<a class="btn btn-p btn-block btn-lg" style="margin-top:14px" href="/code">${icon('qr')}إدخال كود الحضور</a>` : ''}
+        ${student.status === 'unverified' ? `<a class="btn btn-p btn-block btn-lg" style="margin-top:14px" href="/verify?email=${encodeURIComponent(student.email || '')}">${icon('mail')}تأكيد البريد</a>` : ''}
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-h"><h3>${icon('user')}بياناتي</h3><span class="pill">تعديل الاسم والموبايل</span></div>
+      <div class="card-b">
+        ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
+        ${error ? `<div class="alert alert-err">${icon('alert')}<span>${esc(error)}</span></div>` : ''}
+        <form method="post" action="/me/profile" class="stu-form">
+          <div class="field"><label>الاسم</label>
+            <input name="name" value="${esc(student.name)}" required>
+            <span class="hint">صحّح الإملاء لو فيه خطأ في الكشف.</span></div>
+          <div class="field"><label>الموبايل (اختياري)</label>
+            <input name="mobile" value="${esc(student.mobile || '')}" inputmode="numeric" placeholder="01xxxxxxxxx">
+            <span class="hint">اختياري تمامًا — مش مطلوب لتسجيل الحضور. تقدر تمسحه في أي وقت.</span></div>
+          <div class="field"><label>الرقم الجامعي</label>
+            <input value="${esc(student.id)}" disabled>
+            <span class="hint">ثابت — تغييره من شؤون الطلاب فقط.</span></div>
+          <div class="field"><label>الرقم القومي</label>
+            <input value="${esc(student.nationalMasked || '—')}" disabled dir="ltr">
+            <span class="hint">ثابت — تغييره من شؤون الطلاب فقط.</span></div>
+          <button class="btn btn-o" type="submit">حفظ البيانات</button>
+        </form>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-h"><h3>سجل الحضور</h3><span class="pill">${records.length} جلسة</span></div>
+      <div class="card-b" style="padding:0">
+        <table class="table">
+          <thead><tr><th>المحاضرة</th><th>التاريخ</th><th>الطريقة</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="3" class="empty">لا يوجد حضور مسجّل بعد.</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>`
+  });
+}
+
+function codePage({ student }) {
+  return studentShell({
+    title: 'إدخال كود الحضور',
+    student,
+    body: `
+    <div class="stu-card">
+      <div class="stu-head"><div class="in">
+        <div class="lect">كود الحضور اليدوي</div>
+        <h2>اكتب الكود الظاهر على شاشة المحاضرة</h2>
+        <div class="meta"><span>${icon('clock')}الكود بيتغيّر كل ١٠ ثوانٍ</span></div>
+      </div></div>
+      <div class="stu-body" id="code-root">
+        <form class="stu-form" id="code-form">
+          <div class="field"><label>الكود (٦ أرقام)</label>
+            <input name="code" id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" required autofocus
+              class="code-input" placeholder="000000" dir="ltr"></div>
+          <div id="code-msg"></div>
+          <button class="btn btn-p btn-lg btn-block" type="submit" id="code-sub">تسجيل الحضور</button>
+        </form>
+      </div>
+    </div>
+    <script src="/code.js"></script>`
+  });
+}
+
+module.exports = { signupPage, verifyPage, studentLoginPage, mePage, codePage, studentShell, authShell };

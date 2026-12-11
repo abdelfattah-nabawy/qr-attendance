@@ -1,0 +1,151 @@
+'use strict';
+/**
+ * حسابات الموظفين (مدير / شئون طلاب / عضو هيئة تدريس).
+ *
+ * القواعد:
+ *  - المدير هو الوحيد اللي ينشئ حسابات شئون الطلاب وأعضاء هيئة التدريس.
+ *  - كلمة المرور المؤقتة تظهر مرة واحدة بس (تُسلَّم في رد واحد ثم تختفي من الذاكرة)،
+ *    والحساب بيتطلب تغييرها عند أول دخول.
+ *  - اسم المستخدم فريد داخل الدور: ممكن «شئون الطلاب» و«عضو هيئة تدريس» بنفس الاسم،
+ *    والدخول من بوابة الدور بتحدد مين فيهم.
+ */
+const crypto = require('crypto');
+const { db } = require('./db');
+const { hashPassword, verifyPassword } = require('./auth');
+const audit = require('./audit');
+
+const ROLES = ['admin', 'affairs', 'faculty'];
+const ASSIGNABLE = ['affairs', 'faculty'];
+const ROLE_LABEL = { admin: 'مدير النظام', affairs: 'شئون الطلاب', faculty: 'عضو هيئة تدريس' };
+
+/* ---------- كلمة مرور مؤقتة تُعرض مرة واحدة ---------- */
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function tempPassword(len = 10) {
+  let out = '';
+  for (let i = 0; i < len; i++) out += ALPHABET[crypto.randomInt(ALPHABET.length)];
+  return out;
+}
+
+const once = new Map(); // key -> { value, exp }
+const ONCE_TTL = 10 * 60 * 1000;
+function putOnce(value) {
+  const key = crypto.randomBytes(12).toString('base64url');
+  once.set(key, { value, exp: Date.now() + ONCE_TTL });
+  if (once.size > 500) {
+    for (const [k, v] of once) if (v.exp < Date.now()) once.delete(k);
+  }
+  return key;
+}
+function takeOnce(key) {
+  const row = once.get(String(key || ''));
+  if (!row) return null;
+  once.delete(String(key));
+  return row.exp > Date.now() ? row.value : null;
+}
+
+/* ---------- قراءات ---------- */
+const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{2,59}$/;
+
+const findByLogin = (username, role) => db.prepare('SELECT * FROM users WHERE username = ? AND role = ?').get(String(username || '').trim(), role);
+const byId = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+const listStaff = () => db.prepare(`SELECT * FROM users ORDER BY
+  CASE role WHEN 'admin' THEN 0 WHEN 'affairs' THEN 1 ELSE 2 END, name`).all();
+const listFaculty = () => db.prepare("SELECT * FROM users WHERE role = 'faculty' AND active = 1 ORDER BY name").all();
+const countByRole = () => {
+  const out = { admin: 0, affairs: 0, faculty: 0, demo: 0, mustChange: 0 };
+  db.prepare('SELECT role, COUNT(*) n FROM users GROUP BY role').all().forEach((r) => { out[r.role] = r.n; });
+  out.demo = db.prepare('SELECT COUNT(*) n FROM users WHERE is_demo = 1').get().n;
+  out.mustChange = db.prepare('SELECT COUNT(*) n FROM users WHERE must_change_password = 1').get().n;
+  return out;
+};
+
+/* ---------- إنشاء وتعديل ---------- */
+function createStaff({ name, username, password, role, email }, actor) {
+  const cleanName = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const user = String(username || '').trim();
+  const cleanRole = String(role || '');
+  if (cleanName.length < 3) return { ok: false, error: 'اكتب اسم الموظف (٣ حروف على الأقل).' };
+  if (!USERNAME_RE.test(user)) {
+    return { ok: false, error: 'اسم المستخدم لازم يكون ٣–٦٠ حرفًا إنجليزي/أرقام (بدون مسافات) — ممكن يكون بريدًا إلكترونيًا.' };
+  }
+  if (!ASSIGNABLE.includes(cleanRole)) return { ok: false, error: 'النوع لازم يكون شئون الطلاب أو عضو هيئة تدريس.' };
+  if (findByLogin(user, cleanRole)) return { ok: false, error: 'الاسم ده مستخدم بالفعل في نفس النوع.' };
+
+  const generated = !String(password || '').trim();
+  const pass = generated ? tempPassword() : String(password);
+  if (pass.length < 8) return { ok: false, error: 'كلمة المرور لازم ٨ حروف على الأقل.' };
+
+  const info = db.prepare(`INSERT INTO users (username, password, name, role, active, must_change_password, is_demo, email, created_by)
+    VALUES (?,?,?,?,1,1,0,?,?)`).run(user, hashPassword(pass), cleanName, cleanRole,
+    String(email || '').trim() || null, actor ? actor.username : null);
+  audit.log(db, actor, 'staff.create', `${cleanRole}:${user}`);
+  return { ok: true, user: byId(info.lastInsertRowid), password: pass, generated };
+}
+
+function setActive(id, active, actor) {
+  const user = byId(id);
+  if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+  if (user.role === 'admin') return { ok: false, error: 'حساب المدير مش بيتوقف من هنا.' };
+  db.prepare('UPDATE users SET active = ? WHERE id = ?').run(active ? 1 : 0, user.id);
+  audit.log(db, actor, active ? 'staff.activate' : 'staff.deactivate', `${user.role}:${user.username}`);
+  return { ok: true, user };
+}
+
+function resetPassword(id, actor) {
+  const user = byId(id);
+  if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+  const pass = tempPassword();
+  db.prepare('UPDATE users SET password = ?, must_change_password = 1 WHERE id = ?').run(hashPassword(pass), user.id);
+  audit.log(db, actor, 'staff.password.reset', `${user.role}:${user.username}`);
+  return { ok: true, user, password: pass };
+}
+
+function changeOwnPassword(user, current, next, confirm) {
+  const fresh = byId(user.id);
+  if (!fresh) return { ok: false, error: 'الحساب غير موجود.' };
+  if (!verifyPassword(String(current || ''), fresh.password)) return { ok: false, error: 'كلمة المرور الحالية غير صحيحة.' };
+  const pass = String(next || '');
+  if (pass.length < 8) return { ok: false, error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' };
+  if (confirm !== undefined && pass !== String(confirm || '')) return { ok: false, error: 'كلمة المرور وتأكيدها مش متطابقين.' };
+  if (pass === String(current || '')) return { ok: false, error: 'كلمة المرور الجديدة لازم تكون مختلفة عن الحالية.' };
+  if (pass.toLowerCase() === String(fresh.username).toLowerCase()) return { ok: false, error: 'كلمة المرور مش ممكن تكون نفس اسم المستخدم.' };
+  db.prepare('UPDATE users SET password = ?, must_change_password = 0, password_changed_at = ? WHERE id = ?')
+    .run(hashPassword(pass), new Date().toISOString(), fresh.id);
+  audit.log(db, fresh, 'staff.password.change', `${fresh.role}:${fresh.username}`);
+  return { ok: true };
+}
+
+/** حذف حساب موظف: جلساته وحضورها بتتشال، والمواد التجريبية بتتشال، والباقي بيتفكّ عنه. */
+function deleteStaff(id, actor) {
+  const user = byId(id);
+  if (!user) return { ok: false, error: 'الحساب غير موجود.' };
+  if (actor && Number(actor.id) === Number(user.id)) return { ok: false, error: 'مش ممكن تحذف حسابك أنت.' };
+  if (user.role === 'admin') return { ok: false, error: 'حساب المدير مش بيتحذف.' };
+  const tx = db.transaction(() => {
+    db.prepare('SELECT id FROM sessions WHERE created_by = ?').all(user.id).forEach((s) => {
+      db.prepare('DELETE FROM attendance WHERE session_id = ?').run(s.id);
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id);
+    });
+    db.prepare('DELETE FROM lectures WHERE owner_user_id = ? AND is_demo = 1').run(user.id);
+    db.prepare('UPDATE lectures SET owner_user_id = NULL WHERE owner_user_id = ?').run(user.id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
+  });
+  tx();
+  audit.log(db, actor, 'staff.delete', `${user.role}:${user.username}`);
+  return { ok: true, user };
+}
+
+/** يتحقق من كلمة المرور ويرجّع صف الموظف لو صحّت */
+function authenticate(username, password, role) {
+  const user = findByLogin(username, role);
+  if (!user) return { ok: false };
+  if (!verifyPassword(String(password || ''), user.password)) return { ok: false, user };
+  return { ok: true, user };
+}
+
+module.exports = {
+  ROLES, ASSIGNABLE, ROLE_LABEL, USERNAME_RE,
+  tempPassword, putOnce, takeOnce,
+  findByLogin, byId, listStaff, listFaculty, countByRole,
+  createStaff, setActive, resetPassword, changeOwnPassword, deleteStaff, authenticate
+};
