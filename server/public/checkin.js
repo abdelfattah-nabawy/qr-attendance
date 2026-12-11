@@ -143,16 +143,39 @@
       });
     }
 
+    /* تذكرة جديدة من نفس الكود — لو الطالب فتح الصفحة واتأخر شوية قبل ما يدوس */
+    async function handshake() {
+      const r = await fetch('/api/handshake', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, device: deviceId(), fp: fingerprint() })
+      });
+      const d = await r.json().catch(() => ({}));
+      return { status: r.status, ok: r.ok, data: d };
+    }
+
     $('#f').addEventListener('submit', async (e) => {
       e.preventDefault();
       sub.disabled = true; sub.textContent = 'جارٍ التحقق…';
       const pos = await geo();
       try {
-        const r = await fetch('/api/checkin', {
+        let r = await fetch('/api/checkin', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ticket: data.ticket, device: deviceId(), fp: fingerprint(), lat: pos ? pos.lat : null, lng: pos ? pos.lng : null })
         });
-        const d = await r.json();
+        let d = await r.json();
+        /* التذكرة صلاحيتها دقيقتين. لو انتهت، بنجيب واحدة جديدة من نفس الكود ونجرّب مرة واحدة —
+           عشان «ضغطة واحدة» تفضل ضغطة واحدة حتى لو الطالب اتأخر على الصفحة. */
+        if (r.status === 400 && d && /مهلة|انتهت/.test(String(d.error || ''))) {
+          const again = await handshake();
+          if (again.ok && again.data && again.data.ticket) {
+            data.ticket = again.data.ticket;
+            r = await fetch('/api/checkin', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ticket: data.ticket, device: deviceId(), fp: fingerprint(), lat: pos ? pos.lat : null, lng: pos ? pos.lng : null })
+            });
+            d = await r.json();
+          }
+        }
         if (r.status === 409) { fail('حضورك مسجّل بالفعل', d.error || 'تم تسجيل حضورك في هذه المحاضرة.', { icon: 'check' }); return; }
         if (r.status === 403) { statusFail(d.reason, d.error); return; }
         if (r.status === 401) { location.replace(LOGIN_URL); return; }

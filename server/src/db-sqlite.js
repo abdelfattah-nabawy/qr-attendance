@@ -255,6 +255,58 @@ CREATE INDEX IF NOT EXISTS idx_notif_student ON notifications(student_id, create
 CREATE INDEX IF NOT EXISTS idx_notif_unread ON notifications(student_id, read_at);
 `);
 
+/* ---------- v6: النسخ الاحتياطي + الملخص الأسبوعي ----------
+   backups: فهرس النسخ الموجودة على القرص (الملف نفسه في config.backup.dir).
+   weekly_reports: منع تكرار الملخص الأسبوعي — صف واحد لكل (طالب + أسبوع). */
+db.exec(`
+CREATE TABLE IF NOT EXISTS backups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'auto',
+  format TEXT NOT NULL DEFAULT 'json',
+  bytes INTEGER NOT NULL DEFAULT 0,
+  tables INTEGER NOT NULL DEFAULT 0,
+  rows INTEGER NOT NULL DEFAULT 0,
+  checksum TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS weekly_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  week_start TEXT NOT NULL,
+  week_end TEXT,
+  sessions INTEGER NOT NULL DEFAULT 0,
+  absent INTEGER NOT NULL DEFAULT 0,
+  email_status TEXT,
+  email_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (student_id, week_start)
+);
+CREATE INDEX IF NOT EXISTS idx_weekly_week ON weekly_reports(week_start);
+`);
+
+/* ---------- v6.1: أكتر من دكتور للمادة + مستوى المادة ----------
+   lecture_teachers: الدكاترة المسندين للمادة. واحد منهم أساسي (is_primary = 1)،
+   و`lectures.owner_user_id` بيفضل متزامن معاه عشان أي كود قديم يشتغل زي ما هو.
+   فصل دكتور = حذف صف هنا بس — الجلسات القديمة بتفضل زي ما هي. */
+db.exec(`
+CREATE TABLE IF NOT EXISTS lecture_teachers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  UNIQUE (lecture_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_lecture_teachers_user ON lecture_teachers(user_id);
+CREATE INDEX IF NOT EXISTS idx_lecture_teachers_lecture ON lecture_teachers(lecture_id, is_primary);
+`);
+
 /* ---------- أدوات الترقية ---------- */
 function columnsOf(table) {
   return db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -372,8 +424,15 @@ function upgradeUsersTable() {
   addColumn('sessions', 'auto_opened', 'INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_slot ON sessions(timetable_slot_id)');
 
+  /* v6.1: مستوى المادة + ربط الدكاترة القدامى (owner_user_id) بجدول الربط */
+  addColumn('lectures', 'level', 'TEXT');
+
   /* حد إنذار الغياب: ٣ افتراضيًا، وبيتغيّر من لوحة شئون الطلاب */
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('absence.threshold', '3')").run();
+
+  /* كل مادة ليها owner_user_id من النسخ القديمة بتتضاف لجدول الدكاترة كأساسي */
+  db.prepare(`INSERT OR IGNORE INTO lecture_teachers (lecture_id, user_id, is_primary, created_at, created_by)
+    SELECT id, owner_user_id, 1, datetime('now'), 'system' FROM lectures WHERE owner_user_id IS NOT NULL`).run();
 })();
 
 /* ---------- حساب المدير الأول ---------- */

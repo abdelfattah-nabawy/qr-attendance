@@ -18,32 +18,12 @@ const config = require('./config');
 const audit = require('./audit');
 const T = require('./tokens');
 
-const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const { localNow, DAY_NAMES } = require('./clock');
 const GRACE_MINUTES = Math.max(1, Number(process.env.TIMETABLE_GRACE_MINUTES || 20));
 const TICK_MS = Math.max(1, Number(process.env.TIMETABLE_TICK_SECONDS || 60)) * 1000;
 const CLOSE_GRACE_MINUTES = Math.max(0, Number(process.env.TIMETABLE_CLOSE_GRACE_MINUTES || 15));
 
-/* ---------- التوقيت المحلي ---------- */
-const partsFmt = new Intl.DateTimeFormat('en-GB', {
-  timeZone: config.tz, hour12: false, weekday: 'short',
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
-});
-const WEEKDAY_INDEX = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-
-/** { weekday: 0..6, minutes: دقائق من نص الليل, date: 'YYYY-MM-DD' } بتوقيت الكلية */
-function localNow(date = new Date()) {
-  const parts = {};
-  partsFmt.formatToParts(date).forEach((p) => { parts[p.type] = p.value; });
-  const hour = Number(parts.hour) % 24;
-  return {
-    weekday: WEEKDAY_INDEX[parts.weekday] != null ? WEEKDAY_INDEX[parts.weekday] : 0,
-    minutes: hour * 60 + Number(parts.minute),
-    date: `${parts.year}-${parts.month}-${parts.day}`,
-    hour,
-    minute: Number(parts.minute)
-  };
-}
-
+/* ---------- التوقيت المحلي (clock.js) ---------- */
 const toMinutes = (hhmm) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
   if (!m) return null;
@@ -63,7 +43,10 @@ function listSlots({ ownerId = null, lectureId = null } = {}) {
     LEFT JOIN users u ON u.id = l.owner_user_id
     WHERE 1=1`;
   const params = [];
-  if (ownerId) { sql += ' AND l.owner_user_id = ?'; params.push(Number(ownerId)); }
+  if (ownerId) {
+    sql += ' AND (l.owner_user_id = ? OR EXISTS (SELECT 1 FROM lecture_teachers lt WHERE lt.lecture_id = l.id AND lt.user_id = ?))';
+    params.push(Number(ownerId), Number(ownerId));
+  }
   if (lectureId) { sql += ' AND t.lecture_id = ?'; params.push(Number(lectureId)); }
   sql += ' ORDER BY t.day_of_week, t.start_time, l.code';
   return db.prepare(sql).all(...params).map((s) => ({ ...s, day_name: DAY_NAMES[s.day_of_week] || '' }));

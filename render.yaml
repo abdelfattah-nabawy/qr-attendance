@@ -34,6 +34,15 @@ services:
       # القيمة بتتحدد من لوحة Render (Environment) ومش بتتحفظ في المستودع
       - key: DATABASE_URL
         sync: false
+      # الرابط العام للموقع (لبناء روابط QR والنسخ الاحتياطي)
+      - key: PUBLIC_URL
+        value: https://hudoor-attendance.onrender.com
+      # إشعارات الإيميل مقفولة (محتاجة SMTP)
+      - key: NOTIFY_EMAIL
+        value: "0"
+      # النسخ الاحتياطي داخل النسخة (بتضيع مع كل نشر) — البيانات الدائمة في Neon
+      - key: BACKUP_DIR
+        value: /opt/render/project/src/server/data/backups
       - key: NATIONAL_ID_MODE
         value: last4
       # حسابات التجربة (123456789) — تظهر في اللوحة بشارة «تجريبي» وتتحذف بضغطة

@@ -178,7 +178,10 @@ function timetablePage({ user, slots, lectures, notice = null, error = null, tod
       <div><h1>الجدول الأسبوعي</h1>
         <p class="muted small">حدّد مواعيد المحاضرات الثابتة، والجلسة بتفتح لوحدها في ميعادها — مش محتاج تفتحها بإيدك.
           تقدر دايمًا تفتح جلسة إضافية من «جلساتي».</p></div>
-      ${today ? `<div class="pill">النهاردة ${esc(today)}</div>` : ''}
+      <div class="row" style="gap:8px">
+        ${user && user.role === 'admin' ? `<a class="btn btn-o btn-sm" href="/admin/timetable/import">${icon('plus')}استيراد الجدول من ملف</a>` : ''}
+        ${today ? `<div class="pill">النهاردة ${esc(today)}</div>` : ''}
+      </div>
     </div>
     ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
     ${error ? `<div class="alert alert-err">${icon('alert')}<span>${esc(error)}</span></div>` : ''}

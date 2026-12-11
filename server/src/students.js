@@ -113,6 +113,8 @@ function importRoster(rows, actor, { fileName = '', lectureId = null } = {}) {
   const insertEnrollment = db.prepare(`INSERT INTO enrollments (lecture_id, student_id, group_name, roster_name, created_at, updated_at)
     VALUES (?,?,?,?,?,?)`);
   const touchEnrollment = db.prepare('UPDATE enrollments SET group_name = ?, roster_name = ?, updated_at = ? WHERE id = ?');
+  const setEmail = db.prepare('UPDATE students SET email = ? WHERE id = ?');
+  const emailOwner = db.prepare("SELECT id FROM students WHERE lower(email) = lower(?) AND id <> ? LIMIT 1");
   const insertConflict = db.prepare(`INSERT INTO roster_conflicts
     (lecture_id, student_id, academic_number, kind, kept_value, roster_value, detail, created_at)
     VALUES (?,?,?,?,?,?,?,?)`);
@@ -178,6 +180,16 @@ function importRoster(rows, actor, { fileName = '', lectureId = null } = {}) {
         }
         existing = getRow.get(r.academic);
         summary.added++;
+      }
+
+      /* البريد الإلكتروني (لو الكشف فيه عمود بريد) — أساس إشعارات الإيميل */
+      if (r.email && (existing.email || '').toLowerCase() !== r.email) {
+        if (emailOwner.get(r.email, existing.id)) {
+          summary.emailsSkipped = (summary.emailsSkipped || 0) + 1;
+        } else {
+          setEmail.run(r.email, existing.id);
+          summary.emailsSet = (summary.emailsSet || 0) + 1;
+        }
       }
 
       /* ربط الطالب بالمادة — ده اللي بيخلّي الكشف «كشف مادة» مش حساب جديد */
@@ -263,6 +275,17 @@ function updateStudent(id, patch, actor) {
   const group = patch.group !== undefined ? (String(patch.group).trim().slice(0, 60) || null) : student.group_name;
   const mobile = patch.mobile !== undefined ? (digitsOnly(patch.mobile).slice(0, 15) || null) : student.mobile;
 
+  /* البريد الإلكتروني: أساس إشعارات الإيميل (إنذار الغياب + الملخص الأسبوعي) */
+  let emailPatch = null;
+  if (patch.email !== undefined && String(patch.email || '').trim() !== '') {
+    emailPatch = String(patch.email).trim().toLowerCase().slice(0, 120);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(emailPatch)) {
+      return { ok: false, error: 'البريد الإلكتروني غير صحيح (مثال: student@example.com).' };
+    }
+    const taken = db.prepare('SELECT id FROM students WHERE lower(email) = ? AND id <> ? LIMIT 1').get(emailPatch, id);
+    if (taken) return { ok: false, error: 'البريد ده مستخدم لحساب تاني (الرقم الجامعي ' + taken.id + ').' };
+  }
+
   let fields = null;
   const nidRaw = String(patch.national_id || '').trim();
   if (nidRaw) {
@@ -280,7 +303,8 @@ function updateStudent(id, patch, actor) {
     } else {
       db.prepare('UPDATE students SET name = ?, group_name = ?, mobile = ? WHERE id = ?').run(name, group, mobile, id);
     }
-    audit.log(db, actor, 'student.edit', id + (fields ? ' (+national id)' : ''));
+    if (emailPatch) db.prepare('UPDATE students SET email = ? WHERE id = ?').run(emailPatch, id);
+    audit.log(db, actor, 'student.edit', id + (fields ? ' (+national id)' : '') + (emailPatch ? ' (+email)' : ''));
   });
   tx();
   return { ok: true, student: db.prepare('SELECT * FROM students WHERE id = ?').get(id) };

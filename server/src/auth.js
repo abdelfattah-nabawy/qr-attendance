@@ -10,6 +10,10 @@ const DEVICE_COOKIE = 'hudoor_device';
 const DEVICE_MAX_AGE = 2 * 365 * 24 * 60 * 60 * 1000; // سنتان
 const STAFF_MAX_AGE = 12 * 60 * 60 * 1000;      // 12 ساعة
 const STUDENT_MAX_AGE = 30 * 24 * 60 * 60 * 1000; // 30 يومًا (الطالب يفتح من هاتفه كل محاضرة)
+/* الجلسة «متحركة»: كل ما الطالب يستخدم التطبيق وفاضل أقل من ٢٠ يوم، بنمدّها ٣٠ يوم من جديد.
+   يعني الطالب اللي بيدخل كل أسبوع أو أسبوعين بيفضل داخل على طول — وده اللي بيخلي
+   مسح الكود يوصل لصفحة تعرفه وتأكيد بضغطة واحدة بدل ما يكتب رقمه القومي كل محاضرة. */
+const STUDENT_RENEW_BELOW_MS = 20 * 24 * 60 * 60 * 1000;
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16);
@@ -76,9 +80,18 @@ function clearSession(res) {
   res.setHeader('Set-Cookie', `${STAFF_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
-function setStudentSession(res, student) {
+function studentCookieValue(student) {
   const v = Number(student.token_version || 0);
-  res.setHeader('Set-Cookie', cookie(STUDENT_COOKIE, makeSigned({ sid: student.id, v }, STUDENT_MAX_AGE), STUDENT_MAX_AGE));
+  return cookie(STUDENT_COOKIE, makeSigned({ sid: student.id, v }, STUDENT_MAX_AGE), STUDENT_MAX_AGE);
+}
+
+function setStudentSession(res, student) {
+  res.setHeader('Set-Cookie', studentCookieValue(student));
+}
+
+/** تمديد الجلسة المتحركة — بيضيف كوكي جديد جنب أي كوكي تاني (مش بيستبدله) */
+function renewStudentSession(res, student) {
+  res.append('Set-Cookie', studentCookieValue(student));
 }
 
 function clearStudentSession(res) {
@@ -107,7 +120,11 @@ function attachUser(db) {
     if (studentData && studentData.sid) {
       const student = studentStmt.get(studentData.sid);
       // v يطابق token_version: إعادة تعيين الحساب تُلغي كل الجلسات القديمة فورًا
-      if (student && Number(studentData.v || 0) === Number(student.token_version || 0)) req.student = student;
+      if (student && Number(studentData.v || 0) === Number(student.token_version || 0)) {
+        req.student = student;
+        const remaining = Number(studentData.exp || 0) - Date.now();
+        if (remaining > 0 && remaining < STUDENT_RENEW_BELOW_MS) renewStudentSession(res, student);
+      }
     }
     next();
   };
@@ -158,7 +175,7 @@ function requireStudent(req, res, next) {
 
 module.exports = {
   hashPassword, verifyPassword, parseCookies, makeSigned, readSigned,
-  setSession, clearSession, setStudentSession, clearStudentSession,
+  setSession, clearSession, setStudentSession, clearStudentSession, renewStudentSession,
   attachUser, attachDevice, deviceKey, requireAuth, requireStudent, isApi,
-  COOKIE: STAFF_COOKIE, STUDENT_COOKIE, DEVICE_COOKIE, STUDENT_MAX_AGE
+  COOKIE: STAFF_COOKIE, STUDENT_COOKIE, DEVICE_COOKIE, STUDENT_MAX_AGE, STUDENT_RENEW_BELOW_MS
 };

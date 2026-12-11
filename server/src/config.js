@@ -72,6 +72,24 @@ if (DATABASE_URL && !/^postgres(ql)?:\/\//i.test(DATABASE_URL)) {
 /* إيميل إشعارات الغياب: مقفول افتراضيًا، وبيتفتح بـ NOTIFY_EMAIL=1 + إعدادات SMTP. */
 const NOTIFY_EMAIL = flag(env.NOTIFY_EMAIL, false);
 
+if (NOTIFY_EMAIL && MAIL_MODE !== 'smtp') {
+  fail('NOTIFY_EMAIL=1 لكن البريد في وضع التطوير (MAIL_MODE=dev) — الإيميل مش هيتبعت خالص.\n' +
+    '  اضبط MAIL_MODE=smtp مع SMTP_HOST و SMTP_USER و SMTP_PASS، أو اترك NOTIFY_EMAIL=0.\n' +
+    '  أمثلة جاهزة في server/.env.example (Gmail App Password و Brevo).');
+}
+
+/* ---------- الملخص الأسبوعي للطالب (جوه نفس مفتاح الإشعارات) ---------- */
+/* بيتبعت يوم في الأسبوع (السبت افتراضيًا) الساعة WEEKLY_HOUR، بس لو NOTIFY_EMAIL=1. */
+const WEEKLY_SUMMARY = flag(env.WEEKLY_SUMMARY, true);
+const WEEKLY_DAY = Math.max(0, Math.min(6, Number(env.WEEKLY_DAY == null || env.WEEKLY_DAY === '' ? 6 : env.WEEKLY_DAY)));
+const WEEKLY_HOUR = Math.max(0, Math.min(23, Number(env.WEEKLY_HOUR == null || env.WEEKLY_HOUR === '' ? 9 : env.WEEKLY_HOUR)));
+
+/* ---------- النسخ الاحتياطي اليومي ---------- */
+const BACKUP_ENABLED = flag(env.BACKUP_ENABLED, true);
+const BACKUP_DIR = String(env.BACKUP_DIR || path.join(__dirname, '..', 'data', 'backups'));
+const BACKUP_KEEP = Math.max(1, Math.min(90, Number(env.BACKUP_KEEP || 14)));
+const BACKUP_HOUR = Math.max(0, Math.min(23, Number(env.BACKUP_HOUR == null || env.BACKUP_HOUR === '' ? 2 : env.BACKUP_HOUR)));
+
 const config = {
   isProd,
   databaseUrl: DATABASE_URL,
@@ -90,6 +108,8 @@ const config = {
   selfSignup: SELF_SIGNUP,
   mail: { mode: MAIL_MODE, from: MAIL_FROM, smtp },
   nationalIdMode: NATIONAL_ID_MODE,
+  backup: { enabled: BACKUP_ENABLED, dir: BACKUP_DIR, keep: BACKUP_KEEP, hour: BACKUP_HOUR },
+  weekly: { enabled: WEEKLY_SUMMARY, day: WEEKLY_DAY, hour: WEEKLY_HOUR },
   login: {
     perIpMax: Math.max(5, Number(env.LOGIN_PER_IP_MAX || 20)),
     perIpWindowMs: 15 * 60000,

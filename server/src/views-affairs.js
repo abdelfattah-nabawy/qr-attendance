@@ -245,31 +245,15 @@ function rosterSummary(summary) {
   if (summary.nameConflicts) parts.push(`${summary.nameConflicts} اسم مختلف محفوظ زي ما هو`);
   const rejected = summary.errors || [];
   const merged = summary.duplicates || [];
-  const review = summary.review || [];
   if (merged.length) parts.push(`${merged.length} مكرر في الملف`);
-  if (review.length) parts.push(`${review.length} محتاج مراجعة`);
   if (rejected.length) parts.push(`${rejected.length} مرفوض`);
-  const counts = (typeof summary.total === 'number')
-    ? `<div class="tiny" style="margin-top:4px">مقبول: <b class="num">${summary.total}</b> · مرفوض: <b class="num">${rejected.length}</b>${summary.skippedLines ? ` · سطور عنوان اتخطّت: <b class="num">${summary.skippedLines}</b>` : ''}</div>`
-    : '';
 
   return `
   <div class="alert alert-ok" style="margin-top:12px">${icon('check')}
     <div><b>نتيجة الاستيراد:</b> ${parts.join(' · ') || 'مفيش تغيير'}
-      ${summary.enrollmentsAdded ? ` · <b>${summary.enrollmentsAdded} ربط جديد بالمادة</b>` : ''}${counts}</div></div>
+      ${summary.enrollmentsAdded ? ` · <b>${summary.enrollmentsAdded} ربط جديد بالمادة</b>` : ''}</div></div>
   ${summary.existingStudent ? `<div class="alert alert-warn">${icon('users')}<span>${summary.existingStudent} طالب كان لهم حساب بالفعل — اتربطوا بالمادة من غير ما يتعمل لهم حساب تاني.</span></div>` : ''}
   ${summary.nameConflicts ? `<div class="alert alert-warn">${icon('alert')}<span>${summary.nameConflicts} طالب الاسم في الكشف مختلف عن المسجّل — الاسم المسجّل اتحفظ زي ما هو، والفرق ظاهر في «فروق محتاجة مراجعة».</span></div>` : ''}
-  ${review.length ? `
-    <div class="card" style="margin-top:12px;border-color:#f3d9a4">
-      <div class="card-h"><h3>صفوف اتستوردت ومحتاجة مراجعة (${review.length})</h3></div>
-      <div class="card-b" style="padding:0;max-height:240px;overflow:auto">
-        <table class="table compact">
-          <thead><tr><th>سطر</th><th>السبب</th><th>الصف</th></tr></thead>
-          <tbody>${review.slice(0, 200).map((e) => `<tr><td class="num">${e.row}</td><td>${esc(e.message)}</td>
-            <td class="tiny muted mono">${esc(String(e.raw || '').slice(0, 90))}</td></tr>`).join('')}</tbody>
-        </table>
-      </div>
-    </div>` : ''}
   ${rejected.length ? `
     <div class="card" style="margin-top:12px;border-color:#f6c9c9">
       <div class="card-h"><h3>صفوف لم تُضف (${rejected.length})</h3></div>

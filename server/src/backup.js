@@ -1,0 +1,353 @@
+'use strict';
+/**
+ * النسخ الاحتياطي (v6): نسخة كاملة من بيانات التطبيق مرة كل يوم، بيتحفظ آخر ١٤ نسخة،
+ * وبتنزل من لوحة المدير بضغطة، والاسترجاع بضغطة كمان.
+ *
+ * ليه مش pg_dump؟ على الاستضافة المجانية (Render / Neon) مفيش أدوات Postgres مثبتة،
+ * ولا نقدر نضمن نسخة الأداة نفسها. فبنعمل «تفريغ منطقي» بنفس الكود: كل جدول بيتقرأ
+ * صفوفًا ويُكتب في ملف JSON. نفس الطريقة شغالة على القاعدتين، ومفيش أي أداة خارجية.
+ *
+ * SQLite: الملف نفسه بيتنسخ (بعد ما نفضّي الـ WAL، عشان النسخة تبقى كاملة)،
+ *          والاسترجاع بيقرأ من الملف المنسوخ ويحوّله لنفس شكل التفريغ المنطقي.
+ *
+ * الملفات بتتحفظ في config.backup.dir (BACKUP_DIR)، والصفوف في جدول backups.
+ */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const config = require('./config');
+const { db, DB_PATH, backend, columnsOf } = require('./db');
+const audit = require('./audit');
+const clock = require('./clock');
+
+/** ترتيب الإدخال: الأب قبل الابن (المفاتيح الأجنبية). الحذف بالعكس. */
+const TABLES = [
+  'users',
+  'students',
+  'lectures',
+  'enrollments',
+  'timetable_slots',
+  'sessions',
+  'attendance',
+  'absence_warnings',
+  'notifications',
+  'roster_conflicts',
+  'weekly_reports',
+  'meta',
+  'audit'
+];
+
+const FORMAT = 'hudoor-backup';
+const FORMAT_VERSION = 1;
+const CHUNK = 100;
+
+const nowIso = () => new Date().toISOString();
+
+function dir() {
+  fs.mkdirSync(config.backup.dir, { recursive: true });
+  return config.backup.dir;
+}
+
+function filePath(row) {
+  return path.join(config.backup.dir, path.basename(String(row.file_name || '')));
+}
+
+/* ---------- قراءة الجداول ---------- */
+function readTable(table) {
+  const columns = columnsOf(table);
+  if (!columns.length) return null;
+  const rows = db.prepare(`SELECT ${columns.join(', ')} FROM ${table}`).all()
+    .map((r) => columns.map((c) => (r[c] === undefined ? null : r[c])));
+  return { columns, rows };
+}
+
+function readAll() {
+  const tables = {};
+  let rowCount = 0;
+  TABLES.forEach((t) => {
+    const data = readTable(t);
+    if (!data) return;
+    tables[t] = data;
+    rowCount += data.rows.length;
+  });
+  return { tables, rowCount };
+}
+
+/* ---------- إنشاء نسخة ---------- */
+function stamp(date = new Date()) {
+  return String(date.toISOString()).replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+}
+
+function writeJson(file, payload) {
+  const text = JSON.stringify(payload);
+  fs.writeFileSync(file, text, 'utf8');
+  return { bytes: Buffer.byteLength(text), checksum: crypto.createHash('sha256').update(text).digest('hex').slice(0, 16) };
+}
+
+/**
+ * بينشئ نسخة جديدة. kind: 'auto' | 'manual' | 'pre-restore'
+ * بيرجّع صف النسخة من جدول backups.
+ */
+function createBackup({ kind = 'manual', actor = null, note = null } = {}) {
+  dir();
+  const at = nowIso();
+  const rowsTotal = readAll();
+  let fileName;
+  let meta;
+
+  if (backend === 'sqlite') {
+    /* نسخة الملف: نفضّي الـ WAL الأول عشان كل الصفوف تبقى جوه الملف */
+    try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch (e) { /* مش مشكلة: بنكمل */ }
+    fileName = `hudoor-${stamp(new Date(at))}-${kind}.db`;
+    const target = path.join(config.backup.dir, fileName);
+    fs.copyFileSync(DB_PATH, target);
+    const buf = fs.readFileSync(target);
+    meta = { bytes: buf.length, checksum: crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16) };
+  } else {
+    fileName = `hudoor-${stamp(new Date(at))}-${kind}.json`;
+    const target = path.join(config.backup.dir, fileName);
+    meta = writeJson(target, {
+      format: FORMAT,
+      version: FORMAT_VERSION,
+      backend,
+      created_at: at,
+      tables: rowsTotal.tables
+    });
+  }
+
+  const info = db.prepare(`INSERT INTO backups (file_name, kind, format, bytes, tables, rows, checksum, note, created_at, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .run(fileName, kind, backend === 'sqlite' ? 'sqlite-file' : 'json',
+      meta.bytes, Object.keys(rowsTotal.tables).length, rowsTotal.rowCount, meta.checksum, note, at,
+      actor && actor.username ? String(actor.username) : 'system');
+
+  audit.log(db, actor || { username: 'system', role: 'system' }, 'backup.create',
+    `${fileName} (${Object.keys(rowsTotal.tables).length} جدول، ${rowsTotal.rowCount} صف)`);
+
+  const row = db.prepare('SELECT * FROM backups WHERE id = ?').get(info.lastInsertRowid);
+  prune();
+  return row;
+}
+
+/** بيحتفظ بآخر config.backup.keep نسخة، وبيحذف الأقدم (ملف + صف) */
+function prune() {
+  const keep = Math.max(1, Number(config.backup.keep) || 14);
+  const extra = db.prepare('SELECT * FROM backups ORDER BY created_at DESC, id DESC LIMIT 500').all().slice(keep);
+  let removed = 0;
+  extra.forEach((row) => {
+    try { fs.unlinkSync(filePath(row)); } catch (e) { /* الملف مش موجود أصلًا */ }
+    db.prepare('DELETE FROM backups WHERE id = ?').run(row.id);
+    removed++;
+  });
+  if (removed) audit.log(db, { username: 'system', role: 'system' }, 'backup.prune', String(removed));
+  return removed;
+}
+
+/* ---------- قراءة نسخة ---------- */
+/** بيرجّع { tables: { name: { columns, rows } } } من أي نوع نسخة */
+function readDump(row) {
+  const file = filePath(row);
+  if (!fs.existsSync(file)) throw new Error('ملف النسخة مش موجود على القرص: ' + row.file_name);
+
+  if (String(row.format) === 'sqlite-file' || /\.db$/i.test(String(row.file_name))) {
+    const Database = require('better-sqlite3');
+    const src = new Database(file, { readonly: true });
+    try {
+      const out = {};
+      TABLES.forEach((t) => {
+        let columns = [];
+        try {
+          columns = src.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+        } catch (e) { columns = []; }
+        if (!columns.length) return;
+        const rows = src.prepare(`SELECT ${columns.join(', ')} FROM ${t}`).all()
+          .map((r) => columns.map((c) => (r[c] === undefined ? null : r[c])));
+        out[t] = { columns, rows };
+      });
+      return { tables: out };
+    } finally {
+      src.close();
+    }
+  }
+
+  const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!payload || payload.format !== FORMAT) throw new Error('الملف مش نسخة حضور صالحة.');
+  return { tables: payload.tables || {} };
+}
+
+/**
+ * بيطبّق التفريغ على القاعدة الحالية: بيمسح صفوف الجداول المستهدفة ويكتب صفوف النسخة.
+ * بيستخدم أعمدة الجدول الحالية (تقاطعها مع أعمدة النسخة) — فنسخة أقدم/أحدث بتشتغل.
+ */
+function applyDump(dump) {
+  const summary = { tables: 0, rows: 0, skipped: [] };
+  const isSqlite = backend === 'sqlite';
+  if (isSqlite) { try { db.pragma('foreign_keys = OFF'); } catch (e) { /* ignore */ } }
+
+  const run = () => {
+    [...TABLES].reverse().forEach((t) => {
+      const live = columnsOf(t);
+      if (!live.length) return;
+      db.prepare(`DELETE FROM ${t}`).run();
+    });
+
+    TABLES.forEach((t) => {
+      const data = dump.tables[t];
+      const live = columnsOf(t);
+      if (!live.length) return;
+      if (!data || !Array.isArray(data.rows) || !data.rows.length) return;
+      const idx = data.columns.map((c) => live.indexOf(c));
+      const columns = data.columns.filter((c) => live.includes(c));
+      if (!columns.length) { summary.skipped.push(t); return; }
+      const keep = idx.filter((i) => i >= 0);
+      const placeholders = '(' + columns.map(() => '?').join(',') + ')';
+      const stmt = db.prepare(`INSERT INTO ${t} (${columns.join(', ')}) VALUES ${placeholders}`);
+      for (let i = 0; i < data.rows.length; i += CHUNK) {
+        data.rows.slice(i, i + CHUNK).forEach((r) => {
+          stmt.run(...keep.map((j) => (r[j] === undefined ? null : r[j])));
+        });
+      }
+      summary.tables++;
+      summary.rows += data.rows.length;
+    });
+
+    /* Postgres: الأرقام التلقائية بتتقدّم لوحدها؛ الكتابة برقم صريح مش بتحرّك الـ sequence،
+       فلازم نظبطه على أكبر رقم موجود — وإلا أول إدخال جديد يصطدم برقم قديم. */
+    if (!isSqlite) {
+      TABLES.forEach((t) => {
+        const live = columnsOf(t);
+        if (!live.includes('id')) return;
+        try {
+          db.prepare(`SELECT setval(pg_get_serial_sequence('${t}', 'id'),
+            COALESCE((SELECT MAX(id) FROM ${t}), 0) + 1, false)`).all();
+        } catch (e) {
+          console.error('[نسخ احتياطي] تعذّر ضبط التسلسل في ' + t + ': ' + e.message);
+        }
+      });
+    }
+  };
+
+  try {
+    db.transaction(run)();
+  } finally {
+    if (isSqlite) {
+      try { db.pragma('foreign_keys = ON'); } catch (e) { /* ignore */ }
+    }
+  }
+
+  if (isSqlite) {
+    try {
+      const broken = db.prepare('PRAGMA foreign_key_check').all();
+      if (broken.length) console.error('[نسخ احتياطي] تحذير: مراجع خارجية مكسورة بعد الاسترجاع:', broken.slice(0, 5));
+    } catch (e) { /* ignore */ }
+  }
+  return summary;
+}
+
+/**
+ * استرجاع نسخة: بينشئ نسخة أمان من الوضع الحالي الأول، بعدين بيطبّق النسخة المختارة.
+ * بيرجّع { ok, backup, safety, applied }
+ */
+function restore(id, actor) {
+  const row = db.prepare('SELECT * FROM backups WHERE id = ?').get(Number(id));
+  if (!row) return { ok: false, error: 'النسخة غير موجودة.' };
+  let dump;
+  try {
+    dump = readDump(row);
+  } catch (err) {
+    return { ok: false, error: 'تعذّر قراءة ملف النسخة: ' + err.message };
+  }
+  const safety = createBackup({ kind: 'pre-restore', actor, note: 'قبل استرجاع ' + row.file_name });
+  const applied = applyDump(dump);
+  audit.log(db, actor, 'backup.restore', `${row.file_name} (${applied.rows} صف)`);
+  return { ok: true, backup: row, safety, applied };
+}
+
+function remove(id, actor) {
+  const row = db.prepare('SELECT * FROM backups WHERE id = ?').get(Number(id));
+  if (!row) return { ok: false, error: 'النسخة غير موجودة.' };
+  try { fs.unlinkSync(filePath(row)); } catch (e) { /* ignore */ }
+  db.prepare('DELETE FROM backups WHERE id = ?').run(row.id);
+  audit.log(db, actor, 'backup.delete', row.file_name);
+  return { ok: true, row };
+}
+
+function list() {
+  return db.prepare('SELECT * FROM backups ORDER BY created_at DESC, id DESC LIMIT 200').all()
+    .map((r) => ({ ...r, exists: fs.existsSync(filePath(r)) }));
+}
+
+function last(kind = null) {
+  const row = kind
+    ? db.prepare('SELECT * FROM backups WHERE kind = ? ORDER BY created_at DESC, id DESC LIMIT 1').get(kind)
+    : db.prepare('SELECT * FROM backups ORDER BY created_at DESC, id DESC LIMIT 1').get();
+  return row || null;
+}
+
+/* ---------- الجدولة اليومية ---------- */
+/** هل النهاردة (بتوقيت الكلية) فاتت ساعة النسخ ولسه مفيش نسخة تلقائية؟ */
+function isDue(now = new Date()) {
+  if (!config.backup.enabled) return false;
+  const local = clock.localNow(now);
+  if (local.hour < config.backup.hour) return false;
+  const lastAuto = last('auto');
+  if (!lastAuto) return true;
+  return String(lastAuto.created_at).slice(0, 10) !== local.date;
+}
+
+/** بينفّذ النسخة لو مستحقة — بيستخدمه المؤقّت وفحص بدء التشغيل */
+function runIfDue(now = new Date()) {
+  if (!isDue(now)) return null;
+  try {
+    return createBackup({ kind: 'auto', actor: { username: 'system', role: 'system' }, note: 'نسخة يومية' });
+  } catch (err) {
+    console.error('[نسخ احتياطي] فشل إنشاء النسخة اليومية: ' + err.message);
+    return null;
+  }
+}
+
+let timer = null;
+const TICK_MS = Math.max(60, Number(process.env.BACKUP_TICK_SECONDS || 600)) * 1000;
+
+function start() {
+  if (!config.backup.enabled) {
+    console.log('[نسخ احتياطي] مقفول (BACKUP_ENABLED=0).');
+    return;
+  }
+  runIfDue();
+  if (timer) return;
+  timer = setInterval(() => { runIfDue(); }, TICK_MS);
+  if (timer.unref) timer.unref();
+  console.log(`[نسخ احتياطي] نسخة يومية الساعة ${config.backup.hour}:00 (${config.tz}) — بنحتفظ بآخر ${config.backup.keep}، المجلد: ${config.backup.dir}`);
+}
+
+function stop() {
+  if (timer) clearInterval(timer);
+  timer = null;
+}
+
+function status(now = new Date()) {
+  const rows = list();
+  return {
+    enabled: config.backup.enabled,
+    dir: config.backup.dir,
+    keep: config.backup.keep,
+    hour: config.backup.hour,
+    backend,
+    count: rows.length,
+    last: rows[0] || null,
+    due: isDue(now),
+    next_at: dueLabel(now)
+  };
+}
+
+function dueLabel(now = new Date()) {
+  const local = clock.localNow(now);
+  if (local.hour < config.backup.hour) return `النهاردة الساعة ${config.backup.hour}:00`;
+  return `بكرة الساعة ${config.backup.hour}:00`;
+}
+
+module.exports = {
+  TABLES, FORMAT, dir, filePath, createBackup, prune, list, last, readDump, applyDump, restore, remove,
+  isDue, runIfDue, start, stop, status, stamp
+};

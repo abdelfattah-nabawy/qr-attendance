@@ -29,7 +29,17 @@ const db = createPgDb(config.databaseUrl, PG_SCHEMA);
 
 /* قيم افتراضية لازم تكون موجودة في كل قاعدة جديدة */
 db.prepare("INSERT INTO meta (key, value) VALUES ('absence.threshold', '3') ON CONFLICT (key) DO NOTHING").run();
-db.prepare("INSERT INTO meta (key, value) VALUES ('schema.version', '5') ON CONFLICT (key) DO NOTHING").run();
+db.prepare("INSERT INTO meta (key, value) VALUES ('schema.version', '6.1') ON CONFLICT (key) DO NOTHING").run();
+
+/* ترقية آمنة: عمود مستوى المادة + ربط الدكاترة القدامى بجدول الربط */
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS level TEXT').run(); } catch (e) { /* موجود */ }
+try {
+  db.prepare(`INSERT INTO lecture_teachers (lecture_id, user_id, is_primary, created_at, created_by)
+    SELECT l.id, l.owner_user_id, 1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), 'system'
+    FROM lectures l WHERE l.owner_user_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM lecture_teachers t WHERE t.lecture_id = l.id)
+    ON CONFLICT (lecture_id, user_id) DO NOTHING`).run();
+} catch (e) { console.error('[ترقية] تعذّر ربط الدكاترة بالمواد: ' + e.message); }
 
 const bootstrapAdmin = makeBootstrapAdmin(db);
 

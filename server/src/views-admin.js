@@ -219,6 +219,9 @@ function studentEditPage({ user, student, error }) {
             <div class="field"><label>الاسم</label><input name="name" value="${esc(student.name)}" required></div>
             <div class="field"><label>الفرقة / المستوى</label><input name="group" value="${esc(student.group_name || '')}" placeholder="الأول"></div>
             <div class="field"><label>الموبايل (اختياري)</label><input name="mobile" value="${esc(student.mobile || '')}" inputmode="numeric" placeholder="01xxxxxxxxx"></div>
+            <div class="field"><label>البريد الإلكتروني (لإشعارات الغياب)</label>
+              <input name="email" type="email" value="${esc(student.email || '')}" dir="ltr" placeholder="student@example.com" autocomplete="off">
+              <span class="hint">لو مكتوب، الطالب بيوصله إيميل أول ما يعدّي حد الغياب + ملخص أسبوعي (بعد تفعيل SMTP).</span></div>
             <div class="field"><label>الرقم القومي (اتركه فارغًا لعدم التغيير)</label>
               <input name="national_id" inputmode="numeric" maxlength="14" placeholder="١٤ رقمًا" autocomplete="off">
               <span class="hint">لو الرقم الحالي غير صالح، اكتبه هنا كاملًا لتفعيل دخول الطالب.</span></div>

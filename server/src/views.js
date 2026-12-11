@@ -57,10 +57,12 @@ function navFor(user) {
     return [
       ['/admin', 'dashboard', 'لوحة التحكم'],
       ['/sessions', 'sessions', 'الجلسات'],
-      ['/lectures', 'lectures', 'المواد'],
+      ['/courses', 'courses', 'المواد'],
       ['/affairs', 'affairs', 'شئون الطلاب'],
       ['/admin/users', 'users', 'حسابات الموظفين'],
-      ['/timetable', 'timetable', 'الجدول']
+      ['/timetable', 'timetable', 'الجدول'],
+      ['/stats', 'stats', 'الإحصائيات'],
+      ['/admin/system', 'system', 'النظام']
     ];
   }
   if (user.role === 'affairs') {
@@ -69,11 +71,13 @@ function navFor(user) {
       ['/affairs/attendance', 'attendance', 'الحضور'],
       ['/affairs/rosters', 'rosters', 'كشوف المواد'],
       ['/affairs/warnings', 'warnings', 'الإنذارات'],
-      ['/affairs/reports', 'reports', 'التقارير']
+      ['/affairs/reports', 'reports', 'التقارير'],
+      ['/courses', 'courses', 'المواد'],
+      ['/stats', 'stats', 'الإحصائيات']
     ];
   }
   return [['/faculty', 'dashboard', 'لوحتي'], ['/sessions', 'sessions', 'جلساتي'], ['/lectures', 'lectures', 'موادي'],
-    ['/timetable', 'timetable', 'الجدول'], ['/reports', 'reports', 'تقاريري']];
+    ['/timetable', 'timetable', 'الجدول'], ['/reports', 'reports', 'تقاريري'], ['/stats', 'stats', 'الإحصائيات']];
 }
 
 function layout({ title, user, body, active = '', bodyClass = '', wide = false }) {
@@ -397,21 +401,25 @@ function sessionsPage({ user, sessions, lectures, filters }) {
 
 function lecturesPage({ user, lectures, faculty }) {
   const rows = lectures.map((l) => `
-    <tr><td class="num nowrap">${esc(l.code)}</td><td>${esc(l.name)}</td>
-    <td>${esc(l.owner_name || l.lecturer || '—')}${l.is_demo ? ' <span class="badge b-warn">تجريبي</span>' : ''}</td>
+    <tr><td class="num nowrap">${esc(l.code)}</td>
+    <td><div class="cell-main">${esc(l.name)}${l.is_demo ? ' <span class="badge b-warn">تجريبي</span>' : ''}</div>
+      <div class="cell-sub">${esc(l.level || 'بدون مستوى')}${l.teachers_count > 1 ? ' · ' + l.teachers_count + ' دكتور' : ''}</div></td>
+    <td>${esc(l.owner_name || l.lecturer || '—')}</td>
     <td class="nowrap">${l.sessions_count} جلسة</td>
     <td class="nowrap">${user.role === 'admin' ? `<form method="post" action="/lectures/${l.id}/owner" class="row" style="gap:6px">
       <select name="owner_user_id" style="height:30px;border:1px solid var(--line2);border-radius:8px;padding:0 8px;font-size:12.5px">
         <option value="">— بدون —</option>
         ${faculty.map((f) => `<option value="${f.id}"${Number(l.owner_user_id) === Number(f.id) ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}
       </select>
-      <button class="btn btn-g btn-sm">إسناد</button></form>` : ''}</td></tr>`).join('');
+      <button class="btn btn-g btn-sm">إسناد</button></form>
+      <a class="btn btn-o btn-sm" href="/courses/${l.id}">إدارة الدكاترة</a>` : ''}</td></tr>`).join('');
 
   const addCard = user.role === 'admin' ? `
       <aside class="card"><div class="card-h"><h3>إضافة مادة</h3></div>
         <div class="card-b"><form method="post" action="/lectures" class="stu-form">
           <div class="field"><label>كود المادة</label><input name="code" placeholder="NUR-214" required></div>
           <div class="field"><label>اسم المادة</label><input name="name" required></div>
+          <div class="field"><label>المستوى / الفرقة (اختياري)</label><input name="level" placeholder="الثالثة" maxlength="40"></div>
           <div class="field"><label>عضو هيئة التدريس</label>
             <select name="owner_user_id"><option value="">— بدون —</option>
               ${faculty.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></div>

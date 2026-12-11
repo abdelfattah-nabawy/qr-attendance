@@ -11,6 +11,7 @@
  *
  * كل مسار محمي بـ requireRole على السيرفر — مش مجرد رابط مخفي في القائمة.
  */
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 
@@ -38,6 +39,12 @@ const TT = require('./src/timetable');
 const N = require('./src/notifications');
 const P = require('./src/pdf');
 const VR = require('./src/views-reports');
+const VO = require('./src/views-ops');
+const B = require('./src/backup');
+const STATS = require('./src/stats');
+const TI = require('./src/timetable-import');
+const C = require('./src/courses');
+const VC = require('./src/views-courses');
 
 const adminInfo = bootstrapAdmin();
 const demoInfo = D.seedDemoAccounts();
@@ -631,21 +638,12 @@ function doRosterImport(req, res, lectureId) {
     return rosterFeedback(req, res, lectureId, { notice: `الكشف فيه ${extracted.rows.length} صف — الحد ${ROSTER_MAX_ROWS}. قسّمه على ملفات.` });
   }
   if (!extracted.rows.length) {
-    return rosterFeedback(req, res, lectureId, {
-      summary: {
-        added: 0, updated: 0, unchanged: 0, total: 0,
-        errors: extracted.errors, duplicates: extracted.duplicates || [],
-        review: extracted.review || [], skippedLines: extracted.skippedLines || 0
-      }
-    });
+    return rosterFeedback(req, res, lectureId, { summary: { added: 0, updated: 0, unchanged: 0, errors: extracted.errors } });
   }
 
   const summary = S.importRoster(extracted.rows, req.user, { fileName: filename, lectureId });
   summary.errors = extracted.errors.concat(summary.errors);
   summary.duplicates = extracted.duplicates;
-  // صفوف اتستوردت بس محتاجة مراجعة (اسم قصير/فاضي، رقم قومي ناقص) + سطور عنوان اتخطّت
-  summary.review = extracted.review;
-  summary.skippedLines = extracted.skippedLines;
   rosterFeedback(req, res, lectureId, { summary });
 }
 
@@ -801,7 +799,8 @@ app.get('/affairs/:id/edit', studentAdmin, (req, res) => {
 
 app.post('/affairs/:id/edit', studentAdmin, (req, res) => {
   const result = S.updateStudent(req.params.id, {
-    name: req.body.name, group: req.body.group, mobile: req.body.mobile, national_id: req.body.national_id
+    name: req.body.name, group: req.body.group, mobile: req.body.mobile, email: req.body.email,
+    national_id: req.body.national_id
   }, req.user);
   if (!result.ok) {
     const student = reloadStudent(req.params.id);
@@ -960,6 +959,199 @@ app.post('/admin/demo/delete-all', adminOnly, (req, res) => {
 });
 
 /* =======================================================================
+   v6 — إحصائيات الكلية، النسخ الاحتياطي، استيراد جدول الترم، الملخص الأسبوعي
+   ======================================================================= */
+
+/* ---------- إحصائيات: المدير كل حاجة، المحاضر مواده، شئون الطلاب الأرقام المجمّعة ---------- */
+app.get('/stats', requireRole('admin', 'affairs', 'faculty'), (req, res) => {
+  const data = STATS.overview({ role: req.user.role, userId: req.user.id });
+  res.send(VO.statsPage({ user: req.user, data }));
+});
+
+/* ---------- النظام: النسخ الاحتياطي + حالة الإيميل ---------- */
+function systemView(req, res, extra = {}) {
+  res.send(VO.systemPage({
+    user: req.user,
+    backup: B.status(),
+    backups: B.list(),
+    email: N.emailStats(),
+    weekly: config.weekly,
+    notice: extra.notice || (req.query.notice ? String(req.query.notice).slice(0, 200) : null),
+    error: extra.error || (req.query.e ? String(req.query.e).slice(0, 200) : null)
+  }));
+}
+
+app.get('/admin/system', adminOnly, (req, res) => systemView(req, res));
+
+app.post('/admin/system/backups/now', adminOnly, (req, res) => {
+  try {
+    const row = B.createBackup({ kind: 'manual', actor: req.user, note: 'نسخة يدوية من لوحة المدير' });
+    return res.redirect('/admin/system?notice=' + encodeURIComponent(
+      `تم إنشاء نسخة (${row.tables} جدول، ${row.rows} صف) — ${row.file_name}`));
+  } catch (err) {
+    console.error('[نسخ احتياطي] فشل:', err);
+    return res.redirect('/admin/system?e=' + encodeURIComponent('تعذّر إنشاء النسخة: ' + err.message));
+  }
+});
+
+app.get('/admin/system/backups/:id/download', adminOnly, (req, res) => {
+  const row = db.prepare('SELECT * FROM backups WHERE id = ?').get(Number(req.params.id));
+  if (!row) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'النسخة غير موجودة.' }));
+  const file = B.filePath(row);
+  if (!fs.existsSync(file)) {
+    return res.status(410).send(V.errorPage({ user: req.user, code: 410, message: 'ملف النسخة مش موجود على القرص.' }));
+  }
+  A.log(db, req.user, 'backup.download', row.file_name);
+  res.setHeader('Content-Type', row.format === 'json' ? 'application/json; charset=utf-8' : 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${path.basename(row.file_name)}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(fs.readFileSync(file));
+});
+
+app.post('/admin/system/backups/:id/restore', adminOnly, (req, res) => {
+  const result = B.restore(Number(req.params.id), req.user);
+  if (!result.ok) return res.redirect('/admin/system?e=' + encodeURIComponent(result.error));
+  /* لو النسخة القديمة مفيهاش حساب المدير الحالي، الجلسة بتبقى بلا صاحب — بنطلبه يدخل تاني */
+  const still = db.prepare('SELECT id FROM users WHERE id = ? AND role = ?').get(req.user.id, req.user.role);
+  if (!still) {
+    clearSession(res);
+    return res.redirect('/login?restored=1');
+  }
+  res.redirect('/admin/system?notice=' + encodeURIComponent(
+    `تم الاسترجاع: ${result.applied.tables} جدول و${result.applied.rows} صف. نسخة أمان الوضع السابق محفوظة في القائمة.`));
+});
+
+app.post('/admin/system/backups/:id/delete', adminOnly, (req, res) => {
+  const result = B.remove(Number(req.params.id), req.user);
+  res.redirect('/admin/system?' + (result.ok
+    ? 'notice=' + encodeURIComponent('تم حذف النسخة.')
+    : 'e=' + encodeURIComponent(result.error)));
+});
+
+app.post('/admin/system/weekly', adminOnly, (req, res, next) => {
+  if (!N.emailEnabled()) {
+    return res.redirect('/admin/system?e=' + encodeURIComponent(
+      'الإيميل مقفول (NOTIFY_EMAIL=0). اضبط SMTP في متغيّرات البيئة وشغّل NOTIFY_EMAIL=1 الأول.'));
+  }
+  /* ممكن تحدد أسبوعًا معيّن (YYYY-MM-DD) لو عايز تبعت ملخص أسبوع فات */
+  const weekStart = String(req.body.week_start || '').trim();
+  const week = /^\d{4}-\d{2}-\d{2}$/.test(weekStart)
+    ? { start: weekStart, end: new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 864e5).toISOString().slice(0, 10) }
+    : null;
+  N.sendWeeklySummaries({ force: true, week })
+    .then((out) => {
+      res.redirect('/admin/system?notice=' + encodeURIComponent(
+        `الملخص الأسبوعي (${out.label}): اتبعت ${out.sent}، فشل ${out.failed}، اتخطى ${out.skipped + out.empty}.`));
+    })
+    .catch(next);
+});
+
+/* ---------- استيراد جدول الترم ---------- */
+app.get('/admin/timetable/import', adminOnly, (req, res) => {
+  res.send(VO.timetableImportPage({
+    user: req.user,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/admin/timetable/import', adminOnly, (req, res) => {
+  const filename = String(req.body.filename || 'timetable.csv').slice(0, 120);
+  const createDoctors = /^(1|true|yes|on)$/i.test(String(req.body.create_doctors || ''));
+  let buffer = null;
+  let label = filename;
+
+  if (req.body.filebase64) {
+    try {
+      buffer = Buffer.from(String(req.body.filebase64), 'base64');
+    } catch (err) {
+      return res.redirect('/admin/timetable/import?e=' + encodeURIComponent('تعذّر قراءة الملف المرسل.'));
+    }
+  } else if (String(req.body.csv || '').trim()) {
+    buffer = Buffer.from(String(req.body.csv), 'utf8');
+    label = 'paste.csv';
+  }
+  if (!buffer || !buffer.length) {
+    return res.redirect('/admin/timetable/import?e=' + encodeURIComponent('اختار ملف الجدول أو الصق الصفوف الأول.'));
+  }
+
+  let result;
+  try {
+    result = TI.importFile(buffer, label, req.user, { createDoctors });
+  } catch (err) {
+    console.error('[استيراد جدول] فشل:', err);
+    return res.redirect('/admin/timetable/import?e=' + encodeURIComponent('تعذّر قراءة الملف: ' + err.message));
+  }
+  res.send(VO.timetableImportPage({ user: req.user, result }));
+});
+
+/* =======================================================================
+   v6.1 — إدارة المواد: تعديل البيانات + إسناد أكتر من دكتور (مدير + شئون طلاب)
+   ======================================================================= */
+const courseAdmin = requireRole('admin', 'affairs');
+
+function courseFlash(req, extra = {}) {
+  return {
+    notice: extra.notice || (req.query.notice ? String(req.query.notice).slice(0, 200) : null),
+    error: extra.error || (req.query.e ? String(req.query.e).slice(0, 200) : null)
+  };
+}
+
+app.get('/courses', courseAdmin, (req, res) => {
+  res.send(VC.coursesPage({
+    user: req.user,
+    rows: C.list(),
+    ...courseFlash(req)
+  }));
+});
+
+function renderCourse(req, res, extra = {}) {
+  const lecture = C.getLecture(req.params.id);
+  if (!lecture) {
+    return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
+  }
+  const roster = db.prepare('SELECT COUNT(*) n FROM enrollments WHERE lecture_id = ?').get(lecture.id).n;
+  res.send(VC.courseEditPage({
+    user: req.user,
+    lecture: { ...lecture, roster_count: roster },
+    teachers: C.teachersOf(lecture.id),
+    faculty: U.listFaculty(),
+    ...courseFlash(req, extra)
+  }));
+}
+
+app.get('/courses/:id', courseAdmin, (req, res) => renderCourse(req, res));
+
+app.post('/courses/:id', courseAdmin, (req, res) => {
+  const result = C.update(req.params.id, {
+    code: req.body.code, name: req.body.name, level: req.body.level
+  }, req.user);
+  if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
+  res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
+    result.changed ? 'تم حفظ بيانات المادة: ' + result.changes.join(' · ') : 'مفيش تغيير في البيانات.'));
+});
+
+app.post('/courses/:id/teachers', courseAdmin, (req, res) => {
+  const result = C.addTeacher(req.params.id, req.body.user_id, { primary: !!req.body.primary }, req.user);
+  if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
+  res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
+    `اتسند ${result.user.name} للمادة${result.primary ? ' كدكتور أساسي' : ''}.`));
+});
+
+app.post('/courses/:id/teachers/:userId/remove', courseAdmin, (req, res) => {
+  const result = C.removeTeacher(req.params.id, req.params.userId, req.user);
+  if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
+  res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
+    `اتفصل ${result.user ? result.user.name : 'الدكتور'} عن المادة — ${result.sessionsAfter} جلسة لسه محفوظة زي ما هي.`));
+});
+
+app.post('/courses/:id/teachers/:userId/primary', courseAdmin, (req, res) => {
+  const result = C.setPrimary(req.params.id, req.params.userId, req.user);
+  if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
+  res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent('اتغيّر الدكتور الأساسي للمادة.'));
+});
+
+/* =======================================================================
    المواد والجلسات (مدير + عضو هيئة تدريس)
    ======================================================================= */
 const teaching = requireRole('admin', 'faculty');
@@ -1048,7 +1240,7 @@ function visibleLecture(req, res) {
     res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
     return null;
   }
-  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
     forbidden(req, res, 'التقرير ده لمادة مش مسندة لحسابك.');
     return null;
   }
@@ -1056,7 +1248,8 @@ function visibleLecture(req, res) {
 }
 
 app.get('/reports', reportRoles, (req, res) => {
-  const rows = ATT.courseReportList().filter((r) => req.user.role === 'admin' || Number(r.lecture.owner_user_id) === Number(req.user.id));
+  const mine = req.user.role === 'faculty' ? new Set(C.coursesOf(req.user.id).map(Number)) : null;
+  const rows = ATT.courseReportList().filter((r) => !mine || mine.has(Number(r.lecture.id)));
   res.send(VR.reportsListPage({ user: req.user, rows, base: '/reports' }));
 });
 
@@ -1101,7 +1294,7 @@ app.get('/timetable', teaching, (req, res) => {
 app.post('/timetable', teaching, (req, res) => {
   const lecture = ATT.getLecture(req.body.lecture_id);
   if (!lecture) return res.redirect('/timetable?e=' + encodeURIComponent('المادة غير موجودة.'));
-  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
     return res.redirect('/timetable?e=' + encodeURIComponent('الجدول ده لمادة مش مسندة لحسابك.'));
   }
   const result = TT.addSlot({
@@ -1119,7 +1312,7 @@ app.post('/timetable/:id/toggle', teaching, (req, res) => {
   const slot = TT.getSlot(req.params.id);
   const lecture = slot ? ATT.getLecture(slot.lecture_id) : null;
   if (!slot || !lecture) return res.redirect('/timetable?e=' + encodeURIComponent('الميعاد غير موجود.'));
-  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
     return res.redirect('/timetable?e=' + encodeURIComponent('الجدول ده لمادة مش مسندة لحسابك.'));
   }
   TT.setActive(slot.id, !slot.active, req.user);
@@ -1130,7 +1323,7 @@ app.post('/timetable/:id/delete', teaching, (req, res) => {
   const slot = TT.getSlot(req.params.id);
   const lecture = slot ? ATT.getLecture(slot.lecture_id) : null;
   if (!slot || !lecture) return res.redirect('/timetable?e=' + encodeURIComponent('الميعاد غير موجود.'));
-  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
     return res.redirect('/timetable?e=' + encodeURIComponent('الجدول ده لمادة مش مسندة لحسابك.'));
   }
   TT.removeSlot(slot.id, req.user);
@@ -1139,22 +1332,28 @@ app.post('/timetable/:id/delete', teaching, (req, res) => {
 
 
 function myLectures(user) {
-  if (user.role === 'admin') {
+  if (user.role === 'admin' || user.role === 'affairs') {
     return db.prepare(`SELECT l.*, u.name AS owner_name,
-        (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id) AS sessions_count
+        (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id) AS sessions_count,
+        (SELECT COUNT(*) FROM lecture_teachers t WHERE t.lecture_id = l.id) AS teachers_count
       FROM lectures l LEFT JOIN users u ON u.id = l.owner_user_id ORDER BY l.code`).all();
   }
+  /* عضو هيئة التدريس: كل مادة مسند لها — أساسي أو مشارك */
   return db.prepare(`SELECT l.*, u.name AS owner_name,
-      (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id) AS sessions_count
+      (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id) AS sessions_count,
+      (SELECT COUNT(*) FROM lecture_teachers t WHERE t.lecture_id = l.id) AS teachers_count
     FROM lectures l LEFT JOIN users u ON u.id = l.owner_user_id
-    WHERE l.owner_user_id = ? ORDER BY l.code`).all(user.id);
+    WHERE l.owner_user_id = ?
+       OR EXISTS (SELECT 1 FROM lecture_teachers t WHERE t.lecture_id = l.id AND t.user_id = ?)
+    ORDER BY l.code`).all(user.id, user.id);
 }
 
 app.get('/lectures', teaching, (req, res) => {
   res.send(V.lecturesPage({
     user: req.user,
     lectures: myLectures(req.user),
-    faculty: req.user.role === 'admin' ? U.listFaculty() : []
+    faculty: req.user.role === 'admin' ? U.listFaculty() : [],
+    canManage: req.user.role === 'admin'
   }));
 });
 
@@ -1164,8 +1363,10 @@ app.post('/lectures', adminOnly, (req, res) => {
   if (!code || !name) return res.redirect('/lectures');
   const owner = req.body.owner_user_id ? Number(req.body.owner_user_id) : null;
   const ownerUser = owner ? U.byId(owner) : null;
-  db.prepare('INSERT INTO lectures (code, name, lecturer, owner_user_id) VALUES (?,?,?,?)')
-    .run(code, name, ownerUser ? ownerUser.name : null, ownerUser && ownerUser.role === 'faculty' ? ownerUser.id : null);
+  const created = db.prepare('INSERT INTO lectures (code, name, level, lecturer, owner_user_id) VALUES (?,?,?,?,?)')
+    .run(code, name, String(req.body.level || '').trim().slice(0, 40) || null,
+      ownerUser ? ownerUser.name : null, ownerUser && ownerUser.role === 'faculty' ? ownerUser.id : null);
+  if (ownerUser && ownerUser.role === 'faculty') C.attachOwner(created.lastInsertRowid, ownerUser.id, req.user);
   A.log(db, req.user, 'lecture.create', code);
   res.redirect('/lectures');
 });
@@ -1177,6 +1378,8 @@ app.post('/lectures/:id/owner', adminOnly, (req, res) => {
   const ownerId = owner && owner.role === 'faculty' ? owner.id : null;
   db.prepare('UPDATE lectures SET owner_user_id = ?, lecturer = ? WHERE id = ?')
     .run(ownerId, ownerId ? owner.name : lecture.lecturer, lecture.id);
+  if (ownerId) C.attachOwner(lecture.id, ownerId, req.user);
+  else db.prepare('UPDATE lecture_teachers SET is_primary = 0 WHERE lecture_id = ?').run(lecture.id);
   A.log(db, req.user, 'lecture.owner', `${lecture.code} → ${ownerId ? owner.username : 'none'}`);
   res.redirect('/lectures');
 });
@@ -1187,7 +1390,10 @@ app.get('/sessions', teaching, (req, res) => {
       (SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id) AS present
     FROM sessions s LEFT JOIN lectures l ON l.id = s.lecture_id WHERE 1=1`;
   const params = [];
-  if (req.user.role === 'faculty') { sql += ' AND s.created_by = ?'; params.push(req.user.id); }
+  if (req.user.role === 'faculty') {
+    sql += ' AND (s.created_by = ? OR EXISTS (SELECT 1 FROM lecture_teachers t WHERE t.lecture_id = s.lecture_id AND t.user_id = ?))';
+    params.push(req.user.id, req.user.id);
+  }
   if (lecture) { sql += ' AND s.lecture_id = ?'; params.push(lecture); }
   if (q) { sql += ' AND (s.title LIKE ? OR s.hall LIKE ?)'; params.push('%' + q + '%', '%' + q + '%'); }
   sql += ' ORDER BY s.opened_at DESC LIMIT 200';
@@ -1200,7 +1406,7 @@ app.get('/sessions', teaching, (req, res) => {
 app.post('/sessions', teaching, (req, res) => {
   const lecture = db.prepare('SELECT * FROM lectures WHERE id = ?').get(req.body.lecture_id);
   if (!lecture) return res.status(400).send(V.errorPage({ user: req.user, code: 400, message: 'المادة غير موجودة.' }));
-  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
     return forbidden(req, res, 'المادة دي مش مسندة لحسابك — بتفتح جلسات لموادك أنت بس.');
   }
   const id = T.randomId(6);
@@ -1229,7 +1435,9 @@ function canManageSession(user, session) {
   if (!user) return false;
   if (user.role === 'admin') return true;
   if (user.role !== 'faculty') return false;
-  return Number(session.created_by) === Number(user.id);
+  /* اللي فتح الجلسة، أو أي دكتور مسند لمادة الجلسة (مش الأساسي بس) */
+  if (Number(session.created_by) === Number(user.id)) return true;
+  return !!session.lecture_id && C.teaches(session.lecture_id, user.id);
 }
 
 function loadOwnSession(req, res, next) {
@@ -1547,6 +1755,8 @@ app.get('/healthz', (req, res) => {
     db: DB_PATH,
     backend: dbBackend,
     notifyEmail: config.notifyEmail,
+    weeklyEmail: config.weekly.enabled && N.emailEnabled(),
+    backups: db.prepare('SELECT COUNT(*) n FROM backups').get().n,
     mail: config.mail.mode,
     nationalId: config.nationalIdMode,
     students: S.counts(),
@@ -1589,10 +1799,14 @@ app.listen(PORT, () => {
   });
   if (config.notifyEmail) {
     setInterval(() => { N.sendPendingEmails().catch(() => {}); }, 5 * 60000).unref();
-    console.log('[إشعارات] إيميل إشعارات الغياب مفعّل.');
+    N.startWeekly();
+    console.log('[إشعارات] إيميل إشعارات الغياب مفعّل + ملخص أسبوعي يوم ' +
+      ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'][config.weekly.day] +
+      ' الساعة ' + config.weekly.hour + ':00.');
   } else {
     console.log('[إشعارات] الإشعارات داخل التطبيق مفعّلة؛ الإيميل مقفول (NOTIFY_EMAIL=0).');
   }
+  B.start();
   mailer.verify().then((r) => {
     if (!r.ok) console.error('[بريد] تحذير: إعدادات SMTP لا تعمل — ' + r.error);
   });

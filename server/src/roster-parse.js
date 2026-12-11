@@ -63,6 +63,10 @@ const HEADER_ALIASES = {
     'mobile', 'mobile_number', 'mobile number', 'phone', 'phone_number', 'phone number',
     'tel', 'telephone', 'cell'
   ],
+  email: [
+    'البريد الالكتروني', 'البريد الإلكتروني', 'البريد', 'بريد', 'ايميل', 'إيميل', 'الايميل', 'الإيميل',
+    'email', 'e-mail', 'mail', 'email address', 'student email'
+  ],
   level: ['المستوى', 'المستوي', 'الفرقة', 'فرقة', 'الصف', 'level', 'year', 'grade', 'class'],
   group: ['المجموعة', 'المجموعه', 'مجموعة', 'شعبة', 'group', 'group_name', 'group name', 'section']
 };
@@ -373,7 +377,8 @@ function extractRoster(table) {
     out.headerRow = header.index + 1;
     map = {
       name: header.cols.name, academic: header.cols.academic, national: header.cols.national,
-      mobile: header.cols.mobile, group: header.cols.group, level: header.cols.level
+      mobile: header.cols.mobile, group: header.cols.group, level: header.cols.level,
+      email: header.cols.email
     };
     start = header.index + 1;
     // الفرقة/المستوى: لو مفيش عمود «المجموعة» بنستخدم عمود «المستوى»
@@ -432,6 +437,8 @@ function extractRoster(table) {
     }
 
     const group = (cellAt(raw, map.group) || cellAt(raw, map.level)).slice(0, 60) || null;
+    const emailRaw = cellAt(raw, map.email).toLowerCase().slice(0, 120);
+    const emailOk = emailRaw && /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(emailRaw);
     const mobile = digitsOnly(cellAt(raw, map.mobile)).slice(0, 15) || null;
     const nid = normalizeNationalId(cellAt(raw, map.national));
 
@@ -450,8 +457,13 @@ function extractRoster(table) {
       out.nonStandard++;
     }
 
+    if (emailRaw && !emailOk) {
+      out.review.push({ row: rowNo, message: 'البريد الإلكتروني غير صحيح («' + emailRaw.slice(0, 40) + '») — اتستورد بدون بريد.', raw: academic });
+    }
+
     const row = {
       row: rowNo, name, group, academic, mobile,
+      email: emailOk ? emailRaw : null,
       nationalId: nid.value, nationalIdLength: nid.length
     };
 
@@ -464,6 +476,7 @@ function extractRoster(table) {
         kept.nationalIdLength = row.nationalIdLength;
       }
       if (row.mobile && !kept.mobile) kept.mobile = row.mobile;
+      if (row.email && !kept.email) kept.email = row.email;
       if (row.group && !kept.group) kept.group = row.group;
       continue;
     }

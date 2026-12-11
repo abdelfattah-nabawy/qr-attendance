@@ -1,21 +1,24 @@
 {
   "name": "hudoor-attendance",
-  "version": "4.0.0",
+  "version": "6.0.0",
   "private": true,
-  "description": "حضور — نظام حضور المحاضرات بالـ QR لكلية التمريض: أدوار (مدير/شئون طلاب/هيئة تدريس/طالب)، حسابات من كشف الكلية",
+  "description": "حضور — نظام حضور المحاضرات بالـ QR لكلية التمريض: أدوار (مدير/شئون طلاب/هيئة تدريس/طالب)، حسابات من كشف الكلية، نسخ احتياطي يومي، إحصائيات، استيراد جدول الترم، إشعارات إيميل",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/e2e.js && node test/affairs.js && node test/v5.js",
+    "test": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js",
     "test:affairs": "node test/affairs.js",
     "test:upgrade": "node test/upgrade.js",
-    "test:all": "node test/e2e.js && node test/affairs.js && node test/v5.js && node test/upgrade.js",
+    "test:all": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/upgrade.js",
     "test:v5": "node test/v5.js",
     "test:parity": "node test/schema-parity.js",
     "shots:v5": "node test/shots-v5.js",
     "shots": "node test/shots.js",
-    "shots:v4": "node test/shots-v4.js"
+    "shots:v4": "node test/shots-v4.js",
+    "test:roster": "node test/roster-import.js",
+    "test:v6": "node test/v6.js",
+    "shots:v6": "node test/shots-v6.js"
   },
   "engines": {
     "node": ">=20"
