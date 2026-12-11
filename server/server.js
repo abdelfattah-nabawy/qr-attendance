@@ -998,14 +998,24 @@ app.get('/admin/system/backups/:id/download', adminOnly, (req, res) => {
   const row = db.prepare('SELECT * FROM backups WHERE id = ?').get(Number(req.params.id));
   if (!row) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'النسخة غير موجودة.' }));
   const file = B.filePath(row);
-  if (!fs.existsSync(file)) {
-    return res.status(410).send(V.errorPage({ user: req.user, code: 410, message: 'ملف النسخة مش موجود على القرص.' }));
-  }
+  const isJson = String(row.format) === 'json';
+  const name = isJson ? path.basename(String(row.file_name)) : path.basename(String(row.file_name)) + '.json';
   A.log(db, req.user, 'backup.download', row.file_name);
-  res.setHeader('Content-Type', row.format === 'json' ? 'application/json; charset=utf-8' : 'application/octet-stream');
-  res.setHeader('Content-Disposition', `attachment; filename="${path.basename(row.file_name)}"`);
+  if (fs.existsSync(file)) {
+    res.setHeader('Content-Type', isJson ? 'application/json; charset=utf-8' : 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(row.file_name)}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(fs.readFileSync(file));
+  }
+  /* الملف اتمسح مع إعادة النشر — بننزّل النسخة المحفوظة جوّه القاعدة */
+  const stored = B.storedPayload(row.id);
+  if (!stored) {
+    return res.status(410).send(V.errorPage({ user: req.user, code: 410, message: 'ملف النسخة مش موجود على القرص، ومفيش نسخة محفوظة في القاعدة.' }));
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
   res.setHeader('Cache-Control', 'no-store');
-  res.send(fs.readFileSync(file));
+  res.send(stored);
 });
 
 app.post('/admin/system/backups/:id/restore', adminOnly, (req, res) => {

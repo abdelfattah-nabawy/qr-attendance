@@ -137,7 +137,7 @@ function systemPage({ user, backup, backups, email, weekly, notice = null, error
       <td class="nowrap">${esc(b.kind === 'auto' ? 'تلقائية' : b.kind === 'pre-restore' ? 'أمان قبل الاسترجاع' : 'يدوية')}</td>
       <td class="nowrap num">${bytesText(b.bytes)}</td>
       <td class="nowrap num tiny">${b.tables} جدول · ${b.rows} صف</td>
-      <td class="nowrap tiny muted mono" dir="ltr">${esc(b.file_name)}</td>
+      <td class="nowrap tiny muted mono" dir="ltr">${esc(b.file_name)}${b.in_db ? `<div class="cell-sub">${icon('down')}محفوظة جوّه القاعدة</div>` : ''}</td>
       <td class="nowrap noprint">
         ${b.exists ? `<a class="btn btn-o btn-sm" href="/admin/system/backups/${b.id}/download">${icon('down')}تنزيل</a>` : '<span class="badge b-mute">الملف مش موجود</span>'}
         ${b.exists ? `<form method="post" action="/admin/system/backups/${b.id}/restore" style="display:inline"

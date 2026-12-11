@@ -534,10 +534,12 @@ async function main() {
   check('الطالبة اللي تحت الحد مش واصلها إنذار',
     !smtp.messages.some((m) => /تنبيه غياب/.test(mailText(m)) && m.to.join(',').includes('salma@example.com')),
     smtp.messages.map((m) => m.to));
+  /* قفل الجلسة بيشغّل الإرسال تاني: الاسترجاع في القسم 1 بيرجّع حالة الإرسال زي ما كانت وقت النسخة */
+  await faculty('/api/session/' + sessions[0] + '/close', { json: {} });
   /* الحالة بتتكتب بعد ما SMTP يرد، فبنستناها بدل ما نقرا فورًا (على Postgres الرد بياخد لحظة أطول) */
   const statusSaved = await waitFor(() => db.prepare("SELECT COUNT(*) n FROM notifications WHERE email_status = 'sent'").get().n >= 1);
   check('حالة الإرسال اتسجلت في القاعدة', statusSaved,
-    db.prepare('SELECT id, email_status FROM notifications').all());
+    db.prepare('SELECT id, student_id, email_status FROM notifications').all());
   check('الإيميل مش بيتبعت مرتين', await (async () => {
     const before = smtp.messages.filter((m) => /تنبيه غياب/.test(mailText(m))).length;
     await sleep(600);
@@ -751,6 +753,62 @@ async function main() {
   check('إعادة إسناد الدكتور الأساسي', r.status === 302 && String(r.location).includes('notice='), r.location);
   check('ورجع أساسي في القاعدة',
     Number(db.prepare('SELECT owner_user_id FROM lectures WHERE id = ?').get(lecture.id).owner_user_id) === Number(docId));
+
+  /* =====================================================================
+     6) النسخة المحفوظة جوّه القاعدة — بعد كل حاجة، عشان الاسترجاع مش يلخبط اختبارات الإيميل
+     ===================================================================== */
+  console.log('\n6) النسخة المحفوظة جوّه القاعدة');
+
+  /* ---------- النسخة المحفوظة جوّه القاعدة (Postgres): الملف المحلي بيتمسح مع كل نشر ---------- */
+  if (pg.pgEnabled) {
+    const baseline2 = db.prepare('SELECT COUNT(*) n FROM students').get().n;
+    const storedRow = db.prepare("SELECT * FROM backups WHERE kind = 'manual' ORDER BY id DESC LIMIT 1").get();
+    check('نص النسخة اتحفظ جوّه القاعدة',
+      db.prepare('SELECT COUNT(*) n FROM backup_blobs WHERE backup_id = ?').get(storedRow.id).n === 1);
+
+    const localFile = path.join(BACKUP_DIR, storedRow.file_name);
+    try { fs.unlinkSync(localFile); } catch (e) { /* ممكن يكون اتمسح مع التقليم */ }
+    check('الملف المحلي اتمسح (زي بعد إعادة النشر)', !fs.existsSync(localFile));
+
+    r = await admin('/admin/system');
+    check('صفحة النظام لسه بتوري النسخة متاحة', r.status === 200 && r.text.includes('محفوظة جوّه القاعدة'), r.status);
+    check('وفيها زر الاسترجاع للنسخة المحفوظة', r.text.includes('/backups/' + storedRow.id + '/restore'));
+
+    r = await admin('/admin/system/backups/' + storedRow.id + '/download');
+    check('التنزيل بيجي من القاعدة بعد مسح الملف',
+      r.status === 200 && r.buf.toString('utf8').includes('"students"'), { status: r.status, len: r.buf.length });
+
+    await affairs('/affairs/roster/import', {
+      form: { csv: '"academic_number","name","level","national_id"\n"20233997","طالب قبل استرجاع القاعدة","الثالث","30101019999998"', filename: 'extra2.csv' }
+    });
+    check('طالب جديد اتضاف قبل الاسترجاع من القاعدة',
+      db.prepare("SELECT COUNT(*) n FROM students WHERE id = '20233997'").get().n === 1);
+
+    r = await admin('/admin/system/backups/' + storedRow.id + '/restore', { form: {} });
+    check('الاسترجاع من النسخة المحفوظة في القاعدة نجح',
+      r.status === 302 && String(r.location).includes('notice='), { status: r.status, loc: r.location });
+    check('الطالب اللي اتضاف اختفى بعد الاسترجاع من القاعدة',
+      db.prepare("SELECT COUNT(*) n FROM students WHERE id = '20233997'").get().n === 0);
+    check('الطلاب الأصليين رجعوا تاني',
+      db.prepare('SELECT COUNT(*) n FROM students').get().n === baseline2);
+  }
+
+  /* نسخة ملهاش ملف ولا نسخة محفوظة (زي صف قديم قبل التخزين): رسالة مفهومة مش 500 */
+  let orphanId;
+  if (pg.pgEnabled) {
+    orphanId = db.prepare(`INSERT INTO backups (file_name, kind, format, bytes, tables, rows, created_at)
+      VALUES ('hudoor-missing-test.json','manual','json',0,0,0,?)`).run(new Date().toISOString()).lastInsertRowid;
+  } else {
+    /* على SQLite مفيش نسخة محفوظة في القاعدة، فنسخة اتمسح ملفها = نسخة مفقودة */
+    await admin('/admin/system/backups/now', { form: {} });
+    const gone = db.prepare('SELECT * FROM backups ORDER BY id DESC LIMIT 1').get();
+    try { fs.unlinkSync(path.join(BACKUP_DIR, gone.file_name)); } catch (e) { /* ignore */ }
+    orphanId = gone.id;
+  }
+  r = await admin('/admin/system/backups/' + orphanId + '/restore', { form: {} });
+  check('نسخة مفقودة بترجع رسالة مش 500', r.status === 302 && String(r.location).includes('e='), { status: r.status, loc: r.location });
+  r = await admin('/admin/system');
+  check('الصفحة بتقول الملف مش موجود', r.text.includes('الملف مش موجود'));
 
   /* ---------- الخلاصة ---------- */
   try { smtp.close(); } catch (e) {}

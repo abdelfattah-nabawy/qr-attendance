@@ -52,6 +52,54 @@ function filePath(row) {
   return path.join(config.backup.dir, path.basename(String(row.file_name || '')));
 }
 
+/* ---------- تخزين التفريغ جوّه القاعدة ----------
+ * على الاستضافة المجانية (Render) القرص مؤقت: كل نشر أو إعادة تشغيل بيمسح مجلد
+ * النسخ، وصف النسخة بيفضل في جدول backups من غير ملف — فالاسترجاع يستحيل بعد أي
+ * نشر. عشان كده على Postgres بنحفظ نص النسخة (JSON) في backup_blobs كمان،
+ * والقراءة بتجرّب الملف الأول وبعدين القاعدة. */
+
+function storePayload(backupId, text) {
+  try {
+    db.prepare(`INSERT INTO backup_blobs (backup_id, payload, bytes, created_at) VALUES (?,?,?,?)
+      ON CONFLICT (backup_id) DO UPDATE SET payload = excluded.payload, bytes = excluded.bytes`)
+      .run(Number(backupId), text, Buffer.byteLength(text), nowIso());
+    return true;
+  } catch (e) {
+    console.error('[نسخ احتياطي] تعذّر حفظ النسخة في القاعدة: ' + e.message);
+    return false;
+  }
+}
+
+/** نص النسخة المحفوظ في القاعدة، أو null لو مش موجود (نسخة قديمة قبل التخزين) */
+function storedPayload(id) {
+  try {
+    const row = db.prepare('SELECT payload FROM backup_blobs WHERE backup_id = ?').get(Number(id));
+    return row && row.payload ? String(row.payload) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function storedIds() {
+  try {
+    return new Set(db.prepare('SELECT backup_id FROM backup_blobs').all().map((r) => Number(r.backup_id)));
+  } catch (e) {
+    return new Set();
+  }
+}
+
+/** بيمسح ملف النسخة وملفات WAL/SHM اللي SQLite بيعملها جنبه (لو موجودة) */
+function removeFiles(row) {
+  const base = filePath(row);
+  [base, base + '-wal', base + '-shm'].forEach((f) => {
+    try { fs.unlinkSync(f); } catch (e) { /* مش موجود */ }
+  });
+}
+
+function deleteBlob(id) {
+  try { db.prepare('DELETE FROM backup_blobs WHERE backup_id = ?').run(Number(id)); } catch (e) { /* ignore */ }
+}
+
 /* ---------- قراءة الجداول ---------- */
 function readTable(table) {
   const columns = columnsOf(table);
@@ -74,14 +122,22 @@ function readAll() {
 }
 
 /* ---------- إنشاء نسخة ---------- */
+/**
+ * طابع زمني في اسم الملف: ثانية + مللي ثانية + ٤ حروف عشوائية.
+ * من غيرها نسختين في نفس الثانية بياخدوا نفس الاسم، فبعضهم بيمسح ملف التاني.
+ */
 function stamp(date = new Date()) {
-  return String(date.toISOString()).replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+  const base = String(date.toISOString()).replace(/[:.]/g, '-').replace('T', '_').slice(0, 23);
+  return base + '-' + crypto.randomBytes(2).toString('hex');
+}
+
+function writeText(file, text) {
+  fs.writeFileSync(file, text, 'utf8');
+  return { bytes: Buffer.byteLength(text), checksum: crypto.createHash('sha256').update(text).digest('hex').slice(0, 16) };
 }
 
 function writeJson(file, payload) {
-  const text = JSON.stringify(payload);
-  fs.writeFileSync(file, text, 'utf8');
-  return { bytes: Buffer.byteLength(text), checksum: crypto.createHash('sha256').update(text).digest('hex').slice(0, 16) };
+  return writeText(file, JSON.stringify(payload));
 }
 
 /**
@@ -94,6 +150,7 @@ function createBackup({ kind = 'manual', actor = null, note = null } = {}) {
   const rowsTotal = readAll();
   let fileName;
   let meta;
+  let payloadText = null;
 
   if (backend === 'sqlite') {
     /* نسخة الملف: نفضّي الـ WAL الأول عشان كل الصفوف تبقى جوه الملف */
@@ -106,13 +163,14 @@ function createBackup({ kind = 'manual', actor = null, note = null } = {}) {
   } else {
     fileName = `hudoor-${stamp(new Date(at))}-${kind}.json`;
     const target = path.join(config.backup.dir, fileName);
-    meta = writeJson(target, {
+    payloadText = JSON.stringify({
       format: FORMAT,
       version: FORMAT_VERSION,
       backend,
       created_at: at,
       tables: rowsTotal.tables
     });
+    meta = writeText(target, payloadText);
   }
 
   const info = db.prepare(`INSERT INTO backups (file_name, kind, format, bytes, tables, rows, checksum, note, created_at, created_by)
@@ -120,6 +178,9 @@ function createBackup({ kind = 'manual', actor = null, note = null } = {}) {
     .run(fileName, kind, backend === 'sqlite' ? 'sqlite-file' : 'json',
       meta.bytes, Object.keys(rowsTotal.tables).length, rowsTotal.rowCount, meta.checksum, note, at,
       actor && actor.username ? String(actor.username) : 'system');
+
+  /* على Postgres: نفس النسخة بتتحفظ جوه القاعدة كمان، عشان تعيش بعد النشر */
+  if (payloadText && backend !== 'sqlite') storePayload(info.lastInsertRowid, payloadText);
 
   audit.log(db, actor || { username: 'system', role: 'system' }, 'backup.create',
     `${fileName} (${Object.keys(rowsTotal.tables).length} جدول، ${rowsTotal.rowCount} صف)`);
@@ -135,7 +196,8 @@ function prune() {
   const extra = db.prepare('SELECT * FROM backups ORDER BY created_at DESC, id DESC LIMIT 500').all().slice(keep);
   let removed = 0;
   extra.forEach((row) => {
-    try { fs.unlinkSync(filePath(row)); } catch (e) { /* الملف مش موجود أصلًا */ }
+    removeFiles(row);
+    deleteBlob(row.id);
     db.prepare('DELETE FROM backups WHERE id = ?').run(row.id);
     removed++;
   });
@@ -144,10 +206,21 @@ function prune() {
 }
 
 /* ---------- قراءة نسخة ---------- */
-/** بيرجّع { tables: { name: { columns, rows } } } من أي نوع نسخة */
+/**
+ * بيرجّع { tables: { name: { columns, rows } } } من أي نوع نسخة.
+ * الملف الأول (أسرع)، ولو اتمسح — زي بعد أي نشر على Render — بنقرا النسخة
+ * المحفوظة جوّه القاعدة. النسخة القديمة اللي ملهاش الاتنين بترجع خطأ مفهوم.
+ */
 function readDump(row) {
   const file = filePath(row);
-  if (!fs.existsSync(file)) throw new Error('ملف النسخة مش موجود على القرص: ' + row.file_name);
+  if (!fs.existsSync(file)) {
+    const stored = storedPayload(row.id);
+    if (!stored) throw new Error('ملف النسخة مش موجود على القرص، ومفيش نسخة محفوظة في القاعدة: ' + row.file_name);
+    let payload;
+    try { payload = JSON.parse(stored); } catch (e) { throw new Error('النسخة المحفوظة في القاعدة تالفة: ' + e.message); }
+    if (!payload || payload.format !== FORMAT) throw new Error('النسخة المحفوظة في القاعدة مش نسخة حضور صالحة.');
+    return { tables: payload.tables || {} };
+  }
 
   if (String(row.format) === 'sqlite-file' || /\.db$/i.test(String(row.file_name))) {
     const Database = require('better-sqlite3');
@@ -289,15 +362,22 @@ function restore(id, actor) {
 function remove(id, actor) {
   const row = db.prepare('SELECT * FROM backups WHERE id = ?').get(Number(id));
   if (!row) return { ok: false, error: 'النسخة غير موجودة.' };
-  try { fs.unlinkSync(filePath(row)); } catch (e) { /* ignore */ }
+  removeFiles(row);
+  deleteBlob(row.id);
   db.prepare('DELETE FROM backups WHERE id = ?').run(row.id);
   audit.log(db, actor, 'backup.delete', row.file_name);
   return { ok: true, row };
 }
 
+/** exists: النسخة متاحة للاسترجاع — ملف على القرص أو محفوظة في القاعدة */
 function list() {
+  const stored = storedIds();
   return db.prepare('SELECT * FROM backups ORDER BY created_at DESC, id DESC LIMIT 200').all()
-    .map((r) => ({ ...r, exists: fs.existsSync(filePath(r)) }));
+    .map((r) => ({
+      ...r,
+      in_db: stored.has(Number(r.id)),
+      exists: fs.existsSync(filePath(r)) || stored.has(Number(r.id))
+    }));
 }
 
 function last(kind = null) {
@@ -372,5 +452,5 @@ function dueLabel(now = new Date()) {
 
 module.exports = {
   TABLES, FORMAT, dir, filePath, createBackup, prune, list, last, readDump, applyDump, restore, remove,
-  isDue, runIfDue, start, stop, status, stamp
+  isDue, runIfDue, start, stop, status, stamp, storedPayload
 };

@@ -274,6 +274,15 @@ CREATE TABLE IF NOT EXISTS backups (
 );
 CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at DESC);
 
+/* تفريغ النسخة نفسه — على Postgres بيتستخدم فعليًا (القرص هناك مؤقت)،
+   وموجود هنا كمان عشان المخططين يفضلوا متطابقين. */
+CREATE TABLE IF NOT EXISTS backup_blobs (
+  backup_id INTEGER PRIMARY KEY REFERENCES backups(id) ON DELETE CASCADE,
+  payload TEXT NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS weekly_reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
