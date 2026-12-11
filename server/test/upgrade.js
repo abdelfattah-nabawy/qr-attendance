@@ -19,6 +19,12 @@ const os = require('os');
 const Database = require('better-sqlite3');
 const { hashPassword } = require('../src/auth');
 
+/* اختبار الترقية خاص بقواعد SQLite القديمة — لو شغال على Postgres بيتخطى */
+if (/^postgres(ql)?:\/\//i.test(String(process.env.DATABASE_URL || ''))) {
+  console.log('⏭  اختبار ترقية القواعد القديمة بيتخطى — ده خاص بـ SQLite (v2 → v4).');
+  process.exit(0);
+}
+
 const PORT = Number(process.env.TEST_PORT || 4611);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DB = path.join(os.tmpdir(), `hudoor-upgrade-${Date.now()}.db`);

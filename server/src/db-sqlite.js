@@ -1,0 +1,382 @@
+'use strict';
+/**
+ * قاعدة البيانات (SQLite) + المخطط + الترقية الآمنة لقواعد النسخ السابقة + حساب المدير الأول.
+ *
+ * الأدوار في جدول users:
+ *   admin   — مدير النظام (كل حاجة)
+ *   affairs — شئون الطلاب (كشف الطلاب والحسابات فقط)
+ *   faculty — عضو هيئة التدريس (مواده وجلساته فقط)
+ * الطالب مش في users خالص: حسابه في students ويدخل بالرقم الجامعي + الرقم القومي.
+ */
+const fs = require('fs');
+const path = require('path');
+const Database = require('better-sqlite3');
+const config = require('./config');
+const { makeBootstrapAdmin } = require('./db-shared');
+
+const DB_PATH = config.dbPath;
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+
+const db = new Database(DB_PATH);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+/* ---------- جدول الموظفين: الاسم المستخدم فريد داخل الدور، مش على مستوى النظام ----------
+   ليه؟ عشان «شئون الطلاب» و«عضو هيئة التدريس» يقدروا يبقى لهم نفس اسم المستخدم
+   (زي الحسابات التجريبية 123456789)، والدخول بيتم من بوابة الدور نفسه. */
+const usersTable = (name) => `CREATE TABLE IF NOT EXISTS ${name} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  password TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'faculty',
+  active INTEGER NOT NULL DEFAULT 1,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  is_demo INTEGER NOT NULL DEFAULT 0,
+  email TEXT,
+  last_login_at TEXT,
+  password_changed_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (username, role)
+)`;
+
+/* ---------- المخطط الأساسي ---------- */
+db.exec(usersTable('users'));
+db.exec(`
+CREATE TABLE IF NOT EXISTS students (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  group_name TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  email TEXT,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  password TEXT,
+  national_id_tail TEXT,
+  national_id_full TEXT,
+  national_id_hash TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  source TEXT NOT NULL DEFAULT 'admin',
+  verified_at TEXT,
+  approved_at TEXT,
+  approved_by TEXT,
+  blocked_at TEXT,
+  blocked_by TEXT,
+  signup_ip TEXT,
+  last_login_at TEXT,
+  token_version INTEGER NOT NULL DEFAULT 0,
+  failed_logins INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT,
+  pin_hash TEXT,
+  must_change_pin INTEGER NOT NULL DEFAULT 0,
+  roster_synced_at TEXT,
+  mobile TEXT,
+  profile_edited_at TEXT,
+  national_id_hash_alt TEXT,
+  is_demo INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS lectures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  lecturer TEXT,
+  owner_user_id INTEGER REFERENCES users(id),
+  is_demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  lecture_id INTEGER REFERENCES lectures(id),
+  title TEXT NOT NULL,
+  hall TEXT,
+  lecturer_name TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  token_secret TEXT NOT NULL,
+  settings TEXT NOT NULL DEFAULT '{}',
+  geo_lat REAL,
+  geo_lng REAL,
+  geo_label TEXT,
+  opened_at TEXT NOT NULL,
+  closed_at TEXT,
+  created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS attendance (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id),
+  checked_at TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'qr',
+  device TEXT,
+  ip TEXT,
+  lat REAL,
+  lng REAL,
+  distance INTEGER,
+  flag TEXT,
+  note TEXT,
+  UNIQUE (session_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_att_session ON attendance(session_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_opened ON sessions(opened_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(created_by);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  actor TEXT,
+  role TEXT,
+  action TEXT NOT NULL,
+  detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit(at DESC);
+CREATE TABLE IF NOT EXISTS email_codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  code_salt TEXT NOT NULL,
+  dev_code TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  consumed_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  ip TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_codes_email ON email_codes(email, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_codes_student ON email_codes(student_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS mail_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  to_email TEXT,
+  subject TEXT,
+  mode TEXT,
+  ok INTEGER NOT NULL DEFAULT 0,
+  error TEXT
+);
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+CREATE TABLE IF NOT EXISTS device_locks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_key TEXT NOT NULL,
+  ip TEXT,
+  student_id TEXT NOT NULL,
+  session_id TEXT,
+  locked_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  released_at TEXT,
+  released_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_device_locks ON device_locks(device_key, ip, expires_at);
+CREATE INDEX IF NOT EXISTS idx_device_locks_open ON device_locks(released_at, expires_at);
+`);
+
+/* ---------- كشوف المواد والإنذارات (v4) ----------
+   enrollments: الطالب في مادة. الحساب واحد للكلية (students.id = الرقم الجامعي)،
+   والانتماء للمادة صف هنا. عشان كده استيراد كشف مادة تانية لنفس الطالب مش بيعمل حساب تاني.
+   absence_warnings: إنذار غياب «اتصدر» — مجرد علامة على (المادة + الطالب)،
+   والقائمة نفسها بتتحسب لحظيًا من الغياب الفعلي. */
+db.exec(`
+CREATE TABLE IF NOT EXISTS enrollments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  group_name TEXT,
+  roster_name TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (lecture_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_enroll_lecture ON enrollments(lecture_id);
+CREATE INDEX IF NOT EXISTS idx_enroll_student ON enrollments(student_id);
+
+CREATE TABLE IF NOT EXISTS roster_conflicts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER,
+  student_id TEXT,
+  academic_number TEXT,
+  kind TEXT NOT NULL,
+  kept_value TEXT,
+  roster_value TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT,
+  resolved_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_conflicts_open ON roster_conflicts(resolved_at, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS absence_warnings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL,
+  student_id TEXT NOT NULL,
+  absence_count INTEGER NOT NULL,
+  threshold INTEGER NOT NULL,
+  issued_at TEXT NOT NULL,
+  issued_by TEXT,
+  note TEXT,
+  UNIQUE (lecture_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_warnings_lecture ON absence_warnings(lecture_id);
+`);
+
+/* ---------- v5: جدول المحاضرات الأسبوعية + إشعارات الطلاب ---------- */
+db.exec(`
+CREATE TABLE IF NOT EXISTS timetable_slots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+  day_of_week INTEGER NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT,
+  hall TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (lecture_id, day_of_week, start_time)
+);
+CREATE INDEX IF NOT EXISTS idx_slots_day ON timetable_slots(day_of_week, start_time);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  lecture_id INTEGER,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  link TEXT,
+  absence_count INTEGER,
+  threshold INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  read_at TEXT,
+  email_status TEXT,
+  email_at TEXT,
+  UNIQUE (student_id, lecture_id, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_notif_student ON notifications(student_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notif_unread ON notifications(student_id, read_at);
+`);
+
+/* ---------- أدوات الترقية ---------- */
+function columnsOf(table) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+}
+
+function addColumn(table, col, def) {
+  if (columnsOf(table).includes(col)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+
+function uniqueIndexColumns(table) {
+  return db.prepare(`PRAGMA index_list(${table})`).all()
+    .filter((i) => i.unique)
+    .map((i) => db.prepare(`PRAGMA index_info(${i.name})`).all().map((c) => c.name));
+}
+
+/**
+ * النسخة السابقة كان فيها UNIQUE(username) — يعني مستحيل يبقى فيه «شئون طلاب» و«عضو هيئة تدريس»
+ * بنفس اسم المستخدم. الترقية بتعيد بناء الجدول بنفس الـ id (فالجلسات القديمة تفضل مربوطة)،
+ * وبتحوّل دور lecturer القديم لـ faculty.
+ */
+function upgradeUsersTable() {
+  const single = uniqueIndexColumns('users').some((cols) => cols.length === 1 && cols[0] === 'username');
+  if (!single) {
+    db.exec("UPDATE users SET role = 'faculty' WHERE role = 'lecturer'");
+    return false;
+  }
+  db.pragma('foreign_keys = OFF');
+  db.pragma('legacy_alter_table = ON');
+  try {
+    db.exec('BEGIN');
+    db.exec(usersTable('users_new'));
+    db.exec(`INSERT INTO users_new (id, username, password, name, role, active, must_change_password, is_demo, created_at)
+      SELECT id, username, password, name,
+        CASE WHEN role = 'lecturer' THEN 'faculty' ELSE role END, 1, 0, 0, created_at
+      FROM users`);
+    db.exec('DROP TABLE users');
+    db.exec('ALTER TABLE users_new RENAME TO users');
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  } finally {
+    db.pragma('legacy_alter_table = OFF');
+    db.pragma('foreign_keys = ON');
+  }
+  const broken = db.prepare('PRAGMA foreign_key_check').all();
+  if (broken.length) console.error('[ترقية] تحذير: مراجع خارجية مكسورة بعد ترقية جدول الموظفين:', broken.slice(0, 5));
+  console.log('[ترقية] جدول الموظفين اتحوّل إلى (اسم المستخدم + الدور) — الأدوار القديمة lecturer بقت faculty.');
+  return true;
+}
+
+(function migrate() {
+  upgradeUsersTable();
+
+  /* students: أعمدة النسخ القديمة */
+  [
+    ['email', 'TEXT'],
+    ['email_verified', 'INTEGER NOT NULL DEFAULT 0'],
+    ['password', 'TEXT'],
+    ['national_id_tail', 'TEXT'],
+    ['national_id_full', 'TEXT'],
+    ['national_id_hash', 'TEXT'],
+    ['status', "TEXT NOT NULL DEFAULT 'active'"],
+    ['source', "TEXT NOT NULL DEFAULT 'admin'"],
+    ['verified_at', 'TEXT'],
+    ['approved_at', 'TEXT'],
+    ['approved_by', 'TEXT'],
+    ['blocked_at', 'TEXT'],
+    ['blocked_by', 'TEXT'],
+    ['signup_ip', 'TEXT'],
+    ['last_login_at', 'TEXT'],
+    ['token_version', 'INTEGER NOT NULL DEFAULT 0'],
+    ['failed_logins', 'INTEGER NOT NULL DEFAULT 0'],
+    ['locked_until', 'TEXT'],
+    ['pin_hash', 'TEXT'],
+    ['must_change_pin', 'INTEGER NOT NULL DEFAULT 0'],
+    ['roster_synced_at', 'TEXT'],
+    ['mobile', 'TEXT'],
+    ['profile_edited_at', 'TEXT'],
+    ['national_id_hash_alt', 'TEXT'],
+    ['is_demo', 'INTEGER NOT NULL DEFAULT 0']
+  ].forEach(([col, def]) => addColumn('students', col, def));
+
+  /* users: أعمدة الأدوار الجديدة */
+  [
+    ['active', 'INTEGER NOT NULL DEFAULT 1'],
+    ['must_change_password', 'INTEGER NOT NULL DEFAULT 0'],
+    ['is_demo', 'INTEGER NOT NULL DEFAULT 0'],
+    ['email', 'TEXT'],
+    ['last_login_at', 'TEXT'],
+    ['password_changed_at', 'TEXT'],
+    ['created_by', 'TEXT']
+  ].forEach(([col, def]) => addColumn('users', col, def));
+
+  /* lectures: المادة بقت مسندة لعضو هيئة تدريس */
+  addColumn('lectures', 'owner_user_id', 'INTEGER REFERENCES users(id)');
+  addColumn('lectures', 'is_demo', 'INTEGER NOT NULL DEFAULT 0');
+
+  /* audit: الدور جزء من كل صف */
+  addColumn('audit', 'role', 'TEXT');
+
+  // صفوف قديمة: الحالة تُشتق من active
+  db.exec("UPDATE students SET status = CASE WHEN active = 1 THEN 'active' ELSE 'blocked' END WHERE status IS NULL OR status = ''");
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_students_email ON students(lower(email))
+    WHERE email IS NOT NULL AND email <> ''`);
+  // الرقم القومي مش فريد: ممكن طالبين بنفس الرقم في الكشف (خطأ إدخال أو توأم).
+  // التمييز بينهم بيحصل بالرقم الجامعي، فبنخلي الفهرس عادي.
+  db.exec('DROP INDEX IF EXISTS idx_students_nid');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_students_nid ON students(national_id_hash)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_students_status ON students(status)');
+
+  /* v5: جدول المحاضرات الأسبوعية + إشعارات الطلاب */
+  addColumn('sessions', 'timetable_slot_id', 'INTEGER');
+  addColumn('sessions', 'auto_opened', 'INTEGER NOT NULL DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_slot ON sessions(timetable_slot_id)');
+
+  /* حد إنذار الغياب: ٣ افتراضيًا، وبيتغيّر من لوحة شئون الطلاب */
+  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('absence.threshold', '3')").run();
+})();
+
+/* ---------- حساب المدير الأول ---------- */
+const bootstrapAdmin = makeBootstrapAdmin(db);
+
+module.exports = { db, DB_PATH, bootstrapAdmin, columnsOf, backend: 'sqlite' };

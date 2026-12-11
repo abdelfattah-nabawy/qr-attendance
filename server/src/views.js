@@ -59,7 +59,8 @@ function navFor(user) {
       ['/sessions', 'sessions', 'الجلسات'],
       ['/lectures', 'lectures', 'المواد'],
       ['/affairs', 'affairs', 'شئون الطلاب'],
-      ['/admin/users', 'users', 'حسابات الموظفين']
+      ['/admin/users', 'users', 'حسابات الموظفين'],
+      ['/timetable', 'timetable', 'الجدول']
     ];
   }
   if (user.role === 'affairs') {
@@ -67,10 +68,12 @@ function navFor(user) {
       ['/affairs', 'affairs', 'الطلاب'],
       ['/affairs/attendance', 'attendance', 'الحضور'],
       ['/affairs/rosters', 'rosters', 'كشوف المواد'],
-      ['/affairs/warnings', 'warnings', 'الإنذارات']
+      ['/affairs/warnings', 'warnings', 'الإنذارات'],
+      ['/affairs/reports', 'reports', 'التقارير']
     ];
   }
-  return [['/faculty', 'dashboard', 'لوحتي'], ['/sessions', 'sessions', 'جلساتي'], ['/lectures', 'lectures', 'موادي']];
+  return [['/faculty', 'dashboard', 'لوحتي'], ['/sessions', 'sessions', 'جلساتي'], ['/lectures', 'lectures', 'موادي'],
+    ['/timetable', 'timetable', 'الجدول'], ['/reports', 'reports', 'تقاريري']];
 }
 
 function layout({ title, user, body, active = '', bodyClass = '', wide = false }) {

@@ -15,7 +15,7 @@ const path = require('path');
 const express = require('express');
 
 const config = require('./src/config');
-const { db, DB_PATH, bootstrapAdmin } = require('./src/db');
+const { db, DB_PATH, bootstrapAdmin, backend: dbBackend } = require('./src/db');
 const A = require('./src/audit');
 const {
   attachUser, attachDevice, deviceKey, requireAuth, requireStudent, isApi,
@@ -34,6 +34,10 @@ const U = require('./src/users');
 const D = require('./src/demo');
 const mailer = require('./src/mailer');
 const rl = require('./src/ratelimit');
+const TT = require('./src/timetable');
+const N = require('./src/notifications');
+const P = require('./src/pdf');
+const VR = require('./src/views-reports');
 
 const adminInfo = bootstrapAdmin();
 const demoInfo = D.seedDemoAccounts();
@@ -48,6 +52,8 @@ app.use(express.json({ limit: '12mb' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use(attachUser(db));
 app.use(attachDevice());
+/* فحص الجدول عند الطلب — مرة كل دقيقة بالكتير (لو الاستضافة كانت نايمة وصحيت) */
+app.use((req, res, next) => { TT.onDemand(); next(); });
 
 /* شارة عدد الطلبات في القائمة */
 app.use((req, res, next) => {
@@ -425,10 +431,13 @@ app.get('/me', requireStudent, (req, res) => {
   const records = db.prepare(`SELECT a.checked_at, a.method, s.title, s.hall, s.opened_at, l.code AS lecture_code
     FROM attendance a JOIN sessions s ON s.id = a.session_id LEFT JOIN lectures l ON l.id = s.lecture_id
     WHERE a.student_id = ? ORDER BY a.checked_at DESC LIMIT 100`).all(student.id);
+  const inbox = N.forStudent(student.id, { limit: 5 });
   res.send(VStu.mePage({
     student: { ...student, statusHint: S.statusHint(student.status), nationalMasked: S.maskNationalId(student) },
     stats: { attended, total, pct: total ? Math.round((attended / total) * 100) : 0 },
     records,
+    unread: inbox.unread,
+    warnings: inbox.rows.filter((r) => !r.read_at).slice(0, 3),
     notice: req.query.saved === '1' ? 'تم حفظ بياناتك.' : null,
     error: req.query.e ? String(req.query.e).slice(0, 160) : null
   }));
@@ -438,6 +447,22 @@ app.post('/me/profile', requireStudent, (req, res) => {
   const result = S.updateProfile(req.student.id, { name: req.body.name, mobile: req.body.mobile }, req.student.id);
   if (!result.ok) return res.redirect('/me?e=' + encodeURIComponent(result.error));
   res.redirect('/me?saved=1');
+});
+
+/* ---------- مركز الإشعارات ---------- */
+app.get('/me/notifications', requireStudent, (req, res) => {
+  const inbox = N.forStudent(req.student.id);
+  res.send(VStu.notificationsPage({ student: req.student, rows: inbox.rows, unread: inbox.unread }));
+});
+
+app.post('/me/notifications/read-all', requireStudent, (req, res) => {
+  N.markAllRead(req.student.id);
+  res.redirect('/me/notifications');
+});
+
+app.post('/me/notifications/:id/read', requireStudent, (req, res) => {
+  N.markRead(req.params.id, req.student.id);
+  res.redirect('/me/notifications');
 });
 
 /* ---------- إدخال الكود اليدوي ---------- */
@@ -756,6 +781,8 @@ app.post('/affairs/warnings/threshold', studentAdmin, (req, res) => {
 
 app.post('/affairs/warnings/:lectureId/:studentId/issue', studentAdmin, (req, res) => {
   const result = ATT.issueWarning(req.params.lectureId, req.params.studentId, req.user);
+  /* نفس اللحظة اللي فيها شئون الطلاب بيصدروا الإنذار، الطالب بيوصله إشعار في حسابه */
+  if (result.ok) N.notifyIssued(req.params.lectureId, req.params.studentId, result.count, ATT.threshold(), req.user);
   res.redirect(warningsRedirect(result.ok ? null : req.params.lectureId, result.ok
     ? { notice: `تم تسجيل إصدار إنذار الغياب (${result.count} غياب).` }
     : { e: result.error }));
@@ -936,6 +963,180 @@ app.post('/admin/demo/delete-all', adminOnly, (req, res) => {
    المواد والجلسات (مدير + عضو هيئة تدريس)
    ======================================================================= */
 const teaching = requireRole('admin', 'faculty');
+
+/* =======================================================================
+   v5 — تقارير الحضور، كشوف PDF، الجدول الأسبوعي
+   ======================================================================= */
+function sendPdf(res, buffer, filename) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(buffer);
+}
+
+function lectureOwnerName(lecture) {
+  if (!lecture || !lecture.owner_user_id) return null;
+  const row = db.prepare('SELECT name FROM users WHERE id = ?').get(lecture.owner_user_id);
+  return row ? row.name : null;
+}
+
+async function sendSessionSheet(res, sessionId) {
+  const detail = ATT.sessionDetail(sessionId);
+  if (!detail) return false;
+  const buffer = await P.sessionSheet({
+    session: detail.session,
+    lecture: detail.lecture,
+    owner: detail.owner ? detail.owner.name : null,
+    present: detail.present,
+    absent: detail.absent,
+    outside: detail.outside,
+    totals: detail.totals,
+    roster: detail.roster
+  });
+  sendPdf(res, buffer, `attendance-${detail.session.id}.pdf`);
+  return true;
+}
+
+async function sendCourseSheet(res, lectureId) {
+  const report = ATT.courseReport(lectureId);
+  if (!report) return false;
+  const buffer = await P.courseSheet({
+    lecture: report.lecture, report, owner: lectureOwnerName(report.lecture)
+  });
+  sendPdf(res, buffer, `course-${report.lecture.code || report.lecture.id}.pdf`);
+  return true;
+}
+
+/* ---------- شئون الطلاب: تقارير كل المواد ---------- */
+app.get('/affairs/reports', studentAdmin, (req, res) => {
+  res.send(VR.reportsListPage({
+    user: req.user, rows: ATT.courseReportList(), base: '/affairs/reports',
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
+  }));
+});
+
+app.get('/affairs/reports/:id', studentAdmin, (req, res) => {
+  const report = ATT.courseReport(req.params.id);
+  if (!report) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
+  res.send(VR.courseReportPage({ user: req.user, report, base: '/affairs/reports' }));
+});
+
+app.get('/affairs/reports/:id/export.csv', studentAdmin, (req, res) => {
+  const report = ATT.courseReport(req.params.id);
+  if (!report) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
+  csvSend(res, `course-report-${report.lecture.code || report.lecture.id}.csv`, ATT.courseReportCsvRows(report));
+});
+
+app.get('/affairs/reports/:id/sheet.pdf', studentAdmin, (req, res, next) => {
+  sendCourseSheet(res, req.params.id)
+    .then((ok) => { if (!ok) res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' })); })
+    .catch(next);
+});
+
+app.get('/affairs/attendance/:id/sheet.pdf', studentAdmin, (req, res, next) => {
+  sendSessionSheet(res, req.params.id)
+    .then((ok) => { if (!ok) res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الجلسة غير موجودة.' })); })
+    .catch(next);
+});
+
+/* ---------- عضو هيئة التدريس: تقارير مواده ---------- */
+const reportRoles = requireRole('admin', 'faculty');
+
+function visibleLecture(req, res) {
+  const lecture = ATT.getLecture(req.params.id);
+  if (!lecture) {
+    res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
+    return null;
+  }
+  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+    forbidden(req, res, 'التقرير ده لمادة مش مسندة لحسابك.');
+    return null;
+  }
+  return lecture;
+}
+
+app.get('/reports', reportRoles, (req, res) => {
+  const rows = ATT.courseReportList().filter((r) => req.user.role === 'admin' || Number(r.lecture.owner_user_id) === Number(req.user.id));
+  res.send(VR.reportsListPage({ user: req.user, rows, base: '/reports' }));
+});
+
+app.get('/reports/:id', reportRoles, (req, res) => {
+  const lecture = visibleLecture(req, res);
+  if (!lecture) return;
+  const report = ATT.courseReport(lecture.id);
+  res.send(VR.courseReportPage({ user: req.user, report, base: '/reports' }));
+});
+
+app.get('/reports/:id/export.csv', reportRoles, (req, res) => {
+  const lecture = visibleLecture(req, res);
+  if (!lecture) return;
+  csvSend(res, `course-report-${lecture.code || lecture.id}.csv`, ATT.courseReportCsvRows(ATT.courseReport(lecture.id)));
+});
+
+app.get('/reports/:id/sheet.pdf', reportRoles, (req, res, next) => {
+  const lecture = visibleLecture(req, res);
+  if (!lecture) return;
+  sendCourseSheet(res, lecture.id).catch(next);
+});
+
+/* ---------- كشف حضور جلسة (المحاضر أو المدير) ---------- */
+app.get('/session/:id/sheet.pdf', teaching, loadOwnSession, (req, res, next) => {
+  sendSessionSheet(res, req.sessionRow.id).catch(next);
+});
+
+/* ---------- الجدول الأسبوعي ---------- */
+app.get('/timetable', teaching, (req, res) => {
+  const ownerId = req.user.role === 'faculty' ? req.user.id : null;
+  res.send(VR.timetablePage({
+    user: req.user,
+    slots: TT.listSlots({ ownerId }),
+    lectures: myLectures(req.user),
+    base: '/timetable',
+    today: TT.DAY_NAMES[TT.localNow().weekday],
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 160) : null
+  }));
+});
+
+app.post('/timetable', teaching, (req, res) => {
+  const lecture = ATT.getLecture(req.body.lecture_id);
+  if (!lecture) return res.redirect('/timetable?e=' + encodeURIComponent('المادة غير موجودة.'));
+  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+    return res.redirect('/timetable?e=' + encodeURIComponent('الجدول ده لمادة مش مسندة لحسابك.'));
+  }
+  const result = TT.addSlot({
+    lectureId: lecture.id,
+    dayOfWeek: req.body.day_of_week,
+    startTime: req.body.start_time,
+    endTime: req.body.end_time,
+    hall: req.body.hall
+  }, req.user);
+  if (!result.ok) return res.redirect('/timetable?e=' + encodeURIComponent(result.error));
+  res.redirect('/timetable?notice=' + encodeURIComponent('اتضاف الميعاد — الجلسة هتفتح لوحدها في ميعادها.'));
+});
+
+app.post('/timetable/:id/toggle', teaching, (req, res) => {
+  const slot = TT.getSlot(req.params.id);
+  const lecture = slot ? ATT.getLecture(slot.lecture_id) : null;
+  if (!slot || !lecture) return res.redirect('/timetable?e=' + encodeURIComponent('الميعاد غير موجود.'));
+  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+    return res.redirect('/timetable?e=' + encodeURIComponent('الجدول ده لمادة مش مسندة لحسابك.'));
+  }
+  TT.setActive(slot.id, !slot.active, req.user);
+  res.redirect('/timetable?notice=' + encodeURIComponent(slot.active ? 'اتوقف الميعاد.' : 'اتفعّل الميعاد.'));
+});
+
+app.post('/timetable/:id/delete', teaching, (req, res) => {
+  const slot = TT.getSlot(req.params.id);
+  const lecture = slot ? ATT.getLecture(slot.lecture_id) : null;
+  if (!slot || !lecture) return res.redirect('/timetable?e=' + encodeURIComponent('الميعاد غير موجود.'));
+  if (req.user.role === 'faculty' && Number(lecture.owner_user_id) !== Number(req.user.id)) {
+    return res.redirect('/timetable?e=' + encodeURIComponent('الجدول ده لمادة مش مسندة لحسابك.'));
+  }
+  TT.removeSlot(slot.id, req.user);
+  res.redirect('/timetable?notice=' + encodeURIComponent('اتحذف الميعاد.'));
+});
+
 
 function myLectures(user) {
   if (user.role === 'admin') {
@@ -1147,7 +1348,10 @@ app.post('/api/session/:id/close', teaching, loadOwnSession, (req, res) => {
   const session = req.sessionRow;
   db.prepare("UPDATE sessions SET status = 'closed', closed_at = ? WHERE id = ?").run(nowIso(), session.id);
   A.log(db, req.user, 'session.close', session.id);
-  res.json({ ok: true });
+  /* الجلسة اتقفلت = الغياب بقى نهائي، فبنحدّث إشعارات الطلاب */
+  const warnings = session.lecture_id ? N.syncWarnings(session.lecture_id) : { created: 0 };
+  N.sendPendingEmails().catch(() => {});
+  res.json({ ok: true, warnings });
 });
 
 app.post('/api/session/:id/mark', teaching, loadOwnSession, (req, res) => {
@@ -1341,6 +1545,8 @@ app.get('/healthz', (req, res) => {
   res.json({
     ok: true,
     db: DB_PATH,
+    backend: dbBackend,
+    notifyEmail: config.notifyEmail,
     mail: config.mail.mode,
     nationalId: config.nationalIdMode,
     students: S.counts(),
@@ -1374,6 +1580,18 @@ app.listen(PORT, () => {
     console.log('[تجريبي] حسابات جاهزة للتجربة (اسم المستخدم = كلمة المرور = 123456789):');
     console.log('  شئون الطلاب · عضو هيئة تدريس · طالب (رقم جامعي + رقم قومي)');
     console.log('  احذفها من لوحة المدير قبل الاستخدام الحقيقي.');
+  }
+  TT.start((result) => {
+    if (result.closed.length) {
+      N.syncWarnings();
+      N.sendPendingEmails().catch(() => {});
+    }
+  });
+  if (config.notifyEmail) {
+    setInterval(() => { N.sendPendingEmails().catch(() => {}); }, 5 * 60000).unref();
+    console.log('[إشعارات] إيميل إشعارات الغياب مفعّل.');
+  } else {
+    console.log('[إشعارات] الإشعارات داخل التطبيق مفعّلة؛ الإيميل مقفول (NOTIFY_EMAIL=0).');
   }
   mailer.verify().then((r) => {
     if (!r.ok) console.error('[بريد] تحذير: إعدادات SMTP لا تعمل — ' + r.error);

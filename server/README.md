@@ -1,4 +1,4 @@
-# حضور — التطبيق (Node + Express + SQLite)
+# حضور — التطبيق (Node + Express + SQLite/Postgres)
 
 دي الحزمة اللي بتشتغل على السيرفر: `npm install` ثم `npm start`، وبتفتح على <http://localhost:3000>.
 
@@ -22,11 +22,25 @@ npm start
 الحسابات التجريبية معلّمة «تجريبي» في لوحة المدير وبتتحذف بضغطة واحدة (ومش بترجع بعد إعادة التشغيل).
 قبل الاستخدام ببيانات حقيقية احذفها أو شغّل بـ `SEED_DEMO_ACCOUNTS=0`.
 
+## قاعدة البيانات
+
+- بدون `DATABASE_URL` → SQLite محلي (`data/hudoor.db`).
+- مع `DATABASE_URL=postgres://…` → Postgres (Neon/Supabase). نفس الكود، نفس الاستعلامات.
+- المخطط: `src/db-sqlite.js` (مع الترقية) و`src/schema-pg.js`. `npm run test:parity` بيتأكد إنهم متطابقين.
+
 ## الاختبارات
 
 ```bash
-npm test              # الاختبار الشامل + الصلاحيات (١٣٤ فحصًا)
+npm test              # الشامل (١٣٤) + شئون الطلاب (٩١) + v5 (٨٠)
+npm run test:v5       # التقارير + الجدول + PDF + الإشعارات
 npm run test:upgrade  # ترقية قاعدة نسخة v2 القديمة (١٥ فحصًا)
-npm run test:all      # الاتنين
-npm run shots         # لقطات شاشة في /downloads/shots
+npm run test:all      # الكل (٣٢٠ فحصًا)
+npm run test:parity   # تطابق مخطط SQLite وPostgres (محتاج DATABASE_URL)
+DATABASE_URL=postgres://… npm test        # نفس الاختبارات على Postgres
+npm run shots:v4      # لقطات شئون الطلاب في /downloads/shots-v4
+npm run shots:v5      # لقطات التقارير والجدول والإشعارات في /downloads/shots-v5
 ```
+
+## الخطوط
+
+`assets/fonts/Amiri-*.ttf` — خط Amiri (SIL OFL 1.1، الرخصة في `assets/fonts/OFL.txt`) بيستخدم في تصدير PDF.

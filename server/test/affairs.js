@@ -86,6 +86,8 @@ const ROSTER_C = csv([
 ]);
 
 async function main() {
+  const pg = require('./pg-helpers');
+  await pg.resetDatabase();
   console.log('• تشغيل السيرفر على المنفذ ' + PORT);
   const server = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
@@ -107,7 +109,7 @@ async function main() {
     try { const r = await fetch(BASE + '/healthz'); if (r.ok) break; } catch (e) {}
     await sleep(120);
   }
-  const db = new Database(DB, { readonly: true });
+  const db = require('./pg-helpers').openDb(DB);
   const count = (sql, ...args) => db.prepare(sql).get(...args).n;
 
   const admin = client();

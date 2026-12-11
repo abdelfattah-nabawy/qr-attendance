@@ -61,8 +61,21 @@ const flag = (v, dflt) => (v === undefined || v === '' ? dflt : /^(1|true|yes|on
 const SEED_DEMO_ACCOUNTS = flag(env.SEED_DEMO_ACCOUNTS, true);
 const DEMO_URL = String(env.DEMO_URL || 'https://abdelfattah-nabawy.github.io/qr-attendance/');
 
+/* ---------- قاعدة البيانات ---------- */
+const DATABASE_URL = String(env.DATABASE_URL || '').trim();
+if (DATABASE_URL && !/^postgres(ql)?:\/\//i.test(DATABASE_URL)) {
+  fail('DATABASE_URL لازم يبدأ بـ postgres:// أو postgresql:// (نسخة Neon أو Supabase).\n' +
+    '  سيب المتغيّر فاضي لو عايز تشتغل على SQLite محليًا.');
+}
+
+/* ---------- إشعارات الطلاب ---------- */
+/* إيميل إشعارات الغياب: مقفول افتراضيًا، وبيتفتح بـ NOTIFY_EMAIL=1 + إعدادات SMTP. */
+const NOTIFY_EMAIL = flag(env.NOTIFY_EMAIL, false);
+
 const config = {
   isProd,
+  databaseUrl: DATABASE_URL,
+  notifyEmail: NOTIFY_EMAIL,
   appSecret: APP_SECRET || 'dev-secret-change-me',
   port: Number(env.PORT || 3000),
   dbPath: env.DATABASE_PATH || path.join(__dirname, '..', 'data', 'hudoor.db'),

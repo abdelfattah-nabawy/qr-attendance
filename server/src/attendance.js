@@ -145,7 +145,7 @@ function absenceRows(lectureId, min) {
     JOIN sessions sess ON sess.lecture_id = e.lecture_id AND sess.status = 'closed'
     LEFT JOIN attendance a ON a.session_id = sess.id AND a.student_id = e.student_id
     WHERE e.lecture_id = ? AND s.active = 1 AND a.id IS NULL
-    GROUP BY e.student_id
+    GROUP BY e.student_id, s.name, e.group_name, s.group_name
     HAVING COUNT(*) >= ?
     ORDER BY absences DESC, s.name`).all(Number(lectureId), min);
 
@@ -217,6 +217,106 @@ function unissueWarning(lectureId, studentId, actor) {
   return { ok: true, removed: n };
 }
 
+/* =======================================================================
+   تقرير المادة (v5): نسبة حضور كل طالب + اللي وصلوا حد الغياب
+   ======================================================================= */
+/**
+ * التقرير بيحسب على الجلسات «المنتهية» بس — الجلسة المفتوحة لسه ممكن حد يسجّل فيها.
+ * الطالب اللي في كشف المادة ومفيش له حضور في جلسة منتهية = غايب فيها.
+ */
+function courseReport(lectureId) {
+  const lecture = getLecture(lectureId);
+  if (!lecture) return null;
+  const limit = threshold();
+
+  const closed = db.prepare(`SELECT id, title, opened_at FROM sessions
+    WHERE lecture_id = ? AND status = 'closed' ORDER BY opened_at`).all(lecture.id);
+  const openCount = db.prepare("SELECT COUNT(*) n FROM sessions WHERE lecture_id = ? AND status = 'open'")
+    .get(lecture.id).n;
+
+  const enrolled = db.prepare(`SELECT e.student_id AS id, s.name, COALESCE(e.group_name, s.group_name) AS group_name
+    FROM enrollments e JOIN students s ON s.id = e.student_id
+    WHERE e.lecture_id = ? AND s.active = 1
+    ORDER BY group_name, s.name`).all(lecture.id);
+
+  const attended = db.prepare(`SELECT a.student_id AS id, a.session_id AS session_id
+    FROM attendance a JOIN sessions s ON s.id = a.session_id
+    WHERE s.lecture_id = ? AND s.status = 'closed'`).all(lecture.id);
+  const presentBy = new Map();
+  const presentIn = new Map();
+  attended.forEach((r) => {
+    presentBy.set(r.id, (presentBy.get(r.id) || 0) + 1);
+    if (!presentIn.has(r.id)) presentIn.set(r.id, new Set());
+    presentIn.get(r.id).add(r.session_id);
+  });
+
+  const total = closed.length;
+  const students = enrolled.map((s) => {
+    const present = Math.min(total, presentBy.get(s.id) || 0);
+    const absent = Math.max(0, total - present);
+    const missed = closed.filter((c) => !(presentIn.get(s.id) || new Set()).has(c.id)).map((c) => c.opened_at);
+    return {
+      id: s.id,
+      name: s.name,
+      group_name: s.group_name || '',
+      present,
+      absent,
+      total,
+      pct: total ? Math.round((present / total) * 100) : 0,
+      atLimit: absent >= limit,
+      absenceDates: missed
+    };
+  });
+
+  const atLimit = students.filter((s) => s.atLimit).sort((a, b) => b.absent - a.absent || a.name.localeCompare(b.name, 'ar'));
+  const avgPct = students.length
+    ? Math.round(students.reduce((n, s) => n + s.pct, 0) / students.length)
+    : 0;
+  const maxAbsent = students.reduce((n, s) => Math.max(n, s.absent), 0);
+
+  return {
+    lecture,
+    threshold: limit,
+    sessions: { closed: total, open: openCount, list: closed },
+    students,
+    atLimit,
+    summary: { avgPct, maxAbsent, atLimitCount: atLimit.length }
+  };
+}
+
+/** كل المواد مع أرقام سريعة — لصفحة التقارير */
+function courseReportList() {
+  const limit = threshold();
+  return lectureList().map((l) => {
+    const closed = l.closed_count || 0;
+    const rep = l.roster_count ? courseReport(l.id) : null;
+    return {
+      lecture: l,
+      closed,
+      open: (l.sessions_count || 0) - closed,
+      roster: l.roster_count || 0,
+      avgPct: rep ? rep.summary.avgPct : null,
+      atLimit: rep ? rep.atLimit.length : 0,
+      threshold: limit
+    };
+  });
+}
+
+/** صفوف CSV لتقرير المادة */
+function courseReportCsvRows(rep) {
+  const rows = [
+    ['المادة', rep.lecture.code + ' — ' + rep.lecture.name],
+    ['عدد المحاضرات المنتهية', String(rep.sessions.closed)],
+    ['حد الغياب', String(rep.threshold)],
+    [],
+    ['الرقم الجامعي', 'الاسم', 'الفرقة/المجموعة', 'عدد الحضور', 'عدد الغياب', 'النسبة %', 'الحالة']
+  ];
+  rep.students.forEach((s) => rows.push([
+    s.id, s.name, s.group_name, s.present, s.absent, s.pct, s.atLimit ? 'وصل حد الغياب' : 'منتظم'
+  ]));
+  return rows;
+}
+
 /* ---------- تصدير ---------- */
 function warningsCsvRows(rep) {
   const rows = [['المادة', 'كود المادة', 'الاسم', 'الرقم الجامعي', 'الفرقة/المجموعة', 'عدد الغياب', 'حد الإنذار', 'تواريخ الغياب', 'حالة الإنذار', 'تاريخ الإصدار']];
@@ -271,5 +371,6 @@ module.exports = {
   threshold, setThreshold, MIN_THRESHOLD, MAX_THRESHOLD, DEFAULT_THRESHOLD,
   lectureList, getLecture, sessionRoster, sessionsOverview, overviewStats, sessionDetail,
   report, absenceRows, issueWarning, unissueWarning,
+  courseReport, courseReportList, courseReportCsvRows,
   warningsCsvRows, sessionCsvRows, sessionsCsvRows
 };

@@ -107,7 +107,7 @@ function verifyPage({ email, next = '', error = null, info = null, retryAfter = 
   });
 }
 
-function studentShell({ title, student, body }) {
+function studentShell({ title, student, body, unread = 0 }) {
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -119,14 +119,14 @@ function studentShell({ title, student, body }) {
     <span style="font-size:15px">حضور<small>كلية التمريض</small></span></div></div>
   <div class="stu-main"><div style="width:min(560px,100%)">${body}</div></div>
   <div class="stu-foot">
-    <a href="/me">حسابي</a> · <a href="/code">إدخال كود حضور</a>
+    <a href="/me">حسابي</a> · <a href="/me/notifications">الإشعارات${unread > 0 ? ` <span class="navdot">${unread}</span>` : ''}</a> · <a href="/code">إدخال كود حضور</a>
     <form method="post" action="/student/logout" style="display:inline"><button class="btn btn-g btn-sm" type="submit">خروج</button></form>
   </div>
 </div>
 </body></html>`;
 }
 
-function mePage({ student, stats, records, notice = null, error = null }) {
+function mePage({ student, stats, records, notice = null, error = null, unread = 0, warnings = [] }) {
   const rows = records.map((r) => `
     <tr>
       <td><div class="cell-main">${esc(r.title)}</div><div class="cell-sub">${esc(r.lecture_code || '')} · ${esc(r.hall || '')}</div></td>
@@ -134,9 +134,20 @@ function mePage({ student, stats, records, notice = null, error = null }) {
       <td class="nowrap">${r.method === 'manual' ? '<span class="badge b-warn">يدوي</span>' : '<span class="badge b-ok">QR</span>'}</td>
     </tr>`).join('');
 
+  const warnBox = warnings.length ? `
+    <div class="card" style="margin-top:16px;border-color:#fca5a5">
+      <div class="card-h"><h3>${icon('alert')}إنذار غياب</h3><span class="pill">${warnings.length}</span></div>
+      <div class="card-b">
+        ${warnings.map((w) => `<p class="small" style="margin-bottom:8px"><b>${esc(w.title)}</b><br>
+          <span class="muted">${esc(w.body || '')}</span></p>`).join('')}
+        <a class="btn btn-o btn-sm" href="/me/notifications">${icon('list')}كل الإشعارات</a>
+      </div>
+    </div>` : '';
+
   return studentShell({
     title: 'حسابي',
     student,
+    unread,
     body: `
     <div class="stu-card">
       <div class="stu-head"><div class="in">
@@ -160,6 +171,7 @@ function mePage({ student, stats, records, notice = null, error = null }) {
           <div class="stat acc"><div class="k">النسبة</div><div class="v num">${stats.pct}<small>%</small></div>
             <div class="bar"><i style="width:${stats.pct}%"></i></div></div>
         </div>
+        ${unread ? `<a class="btn btn-o btn-block" style="margin-top:14px" href="/me/notifications">${icon('alert')}عندك ${unread} إشعار جديد</a>` : ''}
         ${student.status === 'active' ? `<a class="btn btn-p btn-block btn-lg" style="margin-top:14px" href="/code">${icon('qr')}إدخال كود الحضور</a>` : ''}
         ${student.status === 'unverified' ? `<a class="btn btn-p btn-block btn-lg" style="margin-top:14px" href="/verify?email=${encodeURIComponent(student.email || '')}">${icon('mail')}تأكيد البريد</a>` : ''}
       </div>
@@ -186,6 +198,7 @@ function mePage({ student, stats, records, notice = null, error = null }) {
         </form>
       </div>
     </div>
+    ${warnBox}
     <div class="card" style="margin-top:16px">
       <div class="card-h"><h3>سجل الحضور</h3><span class="pill">${records.length} جلسة</span></div>
       <div class="card-b" style="padding:0">
@@ -223,4 +236,43 @@ function codePage({ student }) {
   });
 }
 
-module.exports = { signupPage, verifyPage, studentLoginPage, mePage, codePage, studentShell, authShell };
+/* =======================================================================
+   مركز الإشعارات (v5)
+   ======================================================================= */
+function notificationsPage({ student, rows, unread = 0, notice = null }) {
+  const items = rows.map((n) => `
+    <div class="notif-item ${n.read_at ? '' : 'unread'}">
+      <span class="notif-dot ${n.read_at ? 'read' : ''}"></span>
+      <div class="grow">
+        <div class="cell-main">${esc(n.title)}</div>
+        <div class="small muted" style="margin-top:2px">${esc(n.body || '')}</div>
+        <div class="tiny muted" style="margin-top:6px">${fmtDayShort(n.created_at)} · ${fmtTime(n.created_at)}
+          ${n.lecture_code ? ' · ' + esc(n.lecture_code) : ''}
+          ${n.email_status === 'sent' ? ' · اتبعت بالإيميل' : ''}</div>
+      </div>
+      ${n.read_at ? '' : `<form method="post" action="/me/notifications/${n.id}/read" style="display:flex;align-items:flex-start">
+        <button class="btn btn-g btn-sm" type="submit">تم</button></form>`}
+    </div>`).join('');
+
+  return studentShell({
+    title: 'الإشعارات',
+    student,
+    unread,
+    body: `
+    <div class="card">
+      <div class="card-h"><h3>${icon('alert')}الإشعارات</h3>
+        <span class="pill">${unread} جديد</span></div>
+      ${rows.length && unread ? `<div class="card-b" style="border-bottom:1px solid var(--line)">
+        <form method="post" action="/me/notifications/read-all">
+          <button class="btn btn-o btn-sm" type="submit">تعليم الكل كمقروء</button></form></div>` : ''}
+      <div class="card-b" style="padding:0">
+        ${items || '<div class="empty">مفيش إشعارات.</div>'}
+      </div>
+    </div>
+    <p class="tiny muted" style="margin-top:12px">الإشعار بيوصل هنا أول ما غيابك في مادة يوصل الحد المسموح.
+      لو حضّرت ورجعت تحت الحد، الإشعار القديم بيفضل في السجل.</p>
+    <a class="btn btn-o btn-block" style="margin-top:12px" href="/me">${icon('arrow')}رجوع لحسابي</a>`
+  });
+}
+
+module.exports = { signupPage, verifyPage, studentLoginPage, mePage, codePage, studentShell, authShell, notificationsPage };
