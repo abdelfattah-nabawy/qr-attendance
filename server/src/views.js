@@ -60,6 +60,7 @@ function navFor(user) {
       ['/courses', 'courses', 'المواد'],
       ['/affairs', 'affairs', 'شئون الطلاب'],
       ['/admin/users', 'users', 'حسابات الموظفين'],
+      ['/admin/staff/import', 'import', 'استيراد حسابات'],
       ['/timetable', 'timetable', 'الجدول'],
       ['/stats', 'stats', 'الإحصائيات'],
       ['/admin/system', 'system', 'النظام']
@@ -71,7 +72,10 @@ function navFor(user) {
       ['/affairs/attendance', 'attendance', 'الحضور'],
       ['/affairs/rosters', 'rosters', 'كشوف المواد'],
       ['/affairs/warnings', 'warnings', 'الإنذارات'],
+      ['/affairs/deprived', 'deprived', 'الحرمان'],
+      ['/affairs/excuses', 'excuses', 'الأعذار'],
       ['/affairs/reports', 'reports', 'التقارير'],
+      ['/affairs/audit', 'audit', 'السجل'],
       ['/courses', 'courses', 'المواد'],
       ['/stats', 'stats', 'الإحصائيات']
     ];

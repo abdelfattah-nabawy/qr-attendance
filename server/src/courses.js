@@ -68,6 +68,7 @@ function update(id, patch, actor) {
   const code = patch.code !== undefined ? String(patch.code).trim().slice(0, 20) : lecture.code;
   const name = patch.name !== undefined ? String(patch.name).replace(/\s+/g, ' ').trim().slice(0, 120) : lecture.name;
   const level = patch.level !== undefined ? (String(patch.level).trim().slice(0, 40) || null) : lecture.level;
+  const department = patch.department !== undefined ? (String(patch.department).trim().slice(0, 80) || null) : lecture.department;
 
   if (!code) return { ok: false, error: 'كود المادة مطلوب.' };
   if (!name) return { ok: false, error: 'اسم المادة مطلوب.' };
@@ -79,9 +80,11 @@ function update(id, patch, actor) {
   if (code !== lecture.code) changes.push('الكود: ' + lecture.code + ' → ' + code);
   if (name !== lecture.name) changes.push('الاسم: ' + lecture.name + ' → ' + name);
   if ((level || null) !== (lecture.level || null)) changes.push('المستوى: ' + (lecture.level || '—') + ' → ' + (level || '—'));
+  if ((department || null) !== (lecture.department || null)) changes.push('القسم: ' + (lecture.department || '—') + ' → ' + (department || '—'));
   if (!changes.length) return { ok: true, lecture, changed: false, changes };
 
-  db.prepare('UPDATE lectures SET code = ?, name = ?, level = ? WHERE id = ?').run(code, name, level, lecture.id);
+  db.prepare('UPDATE lectures SET code = ?, name = ?, level = ?, department = ? WHERE id = ?')
+    .run(code, name, level, department, lecture.id);
   audit.log(db, actor, 'course.edit', lecture.id + ' — ' + changes.join(' · '));
   return { ok: true, lecture: getLecture(lecture.id), changed: true, changes };
 }

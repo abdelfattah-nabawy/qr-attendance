@@ -126,7 +126,7 @@ function studentShell({ title, student, body, unread = 0 }) {
 </body></html>`;
 }
 
-function mePage({ student, stats, records, notice = null, error = null, unread = 0, warnings = [] }) {
+function mePage({ student, stats, records, courses = [], notice = null, error = null, unread = 0, warnings = [] }) {
   const rows = records.map((r) => `
     <tr>
       <td><div class="cell-main">${esc(r.title)}</div><div class="cell-sub">${esc(r.lecture_code || '')} · ${esc(r.hall || '')}</div></td>
@@ -171,6 +171,24 @@ function mePage({ student, stats, records, notice = null, error = null, unread =
           <div class="stat acc"><div class="k">النسبة</div><div class="v num">${stats.pct}<small>%</small></div>
             <div class="bar"><i style="width:${stats.pct}%"></i></div></div>
         </div>
+        ${courses.length ? `
+        <div class="card" style="margin-top:16px">
+          <div class="card-h"><h3>موادي وحالتي فيها</h3>
+            <a class="btn btn-o btn-sm" href="/me/excuses">${icon('up')}أعذاري</a></div>
+          <div class="card-b" style="overflow-x:auto">
+            <table class="table">
+              <thead><tr><th>المادة</th><th>حضرت</th><th>غياب</th><th>نسبة الغياب</th><th>الحالة</th></tr></thead>
+              <tbody>${courses.map((c) => `
+                <tr>
+                  <td><div class="cell-main">${esc(c.lecture.code)}</div><div class="cell-sub">${esc(c.lecture.name)}</div></td>
+                  <td class="nowrap num">${c.present} / ${c.total}</td>
+                  <td class="nowrap num">${c.absent}${c.excused ? ` <span class="tiny muted">(+${c.excused} معذور)</span>` : ''}</td>
+                  <td class="nowrap num">${c.absencePct}%</td>
+                  <td class="nowrap"><span class="badge ${c.statusBadge}">${esc(c.statusLabel)}</span></td>
+                </tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </div>` : ''}
         ${unread ? `<a class="btn btn-o btn-block" style="margin-top:14px" href="/me/notifications">${icon('alert')}عندك ${unread} إشعار جديد</a>` : ''}
         ${student.status === 'active' ? `<a class="btn btn-p btn-block btn-lg" style="margin-top:14px" href="/code">${icon('qr')}إدخال كود الحضور</a>` : ''}
         ${student.status === 'unverified' ? `<a class="btn btn-p btn-block btn-lg" style="margin-top:14px" href="/verify?email=${encodeURIComponent(student.email || '')}">${icon('mail')}تأكيد البريد</a>` : ''}

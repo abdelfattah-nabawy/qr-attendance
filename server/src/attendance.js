@@ -396,7 +396,30 @@ function sessionsCsvRows(rows) {
   return out;
 }
 
+/** حالة الطالب في كل مواده (للصفحة الشخصية) */
+function studentCourses(studentId) {
+  const lectures = db.prepare(`SELECT l.* FROM enrollments e JOIN lectures l ON l.id = e.lecture_id
+    WHERE e.student_id = ? ORDER BY l.code`).all(String(studentId));
+  return lectures.map((l) => {
+    const rep = courseReport(l.id);
+    const me = rep && rep.students.find((s) => s.id === String(studentId));
+    return {
+      lecture: l,
+      total: rep ? rep.sessions.closed : 0,
+      present: me ? me.present : 0,
+      absent: me ? me.absent : 0,
+      excused: me ? me.excused : 0,
+      absencePct: me ? me.absencePct : 0,
+      status: me ? me.status : 'ok',
+      statusLabel: me ? me.statusLabel : 'مسموح',
+      statusBadge: me ? me.statusBadge : 'b-ok',
+      dates: me ? me.absenceDates : []
+    };
+  });
+}
+
 module.exports = {
+  studentCourses,
   regulation,
   threshold, setThreshold, MIN_THRESHOLD, MAX_THRESHOLD, DEFAULT_THRESHOLD,
   lectureList, getLecture, sessionRoster, sessionsOverview, overviewStats, sessionDetail,

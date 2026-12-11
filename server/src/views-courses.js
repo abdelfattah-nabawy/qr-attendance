@@ -80,7 +80,12 @@ function courseEditPage({ user, lecture, teachers, faculty, notice = null, error
           <form method="post" action="/courses/${lecture.id}" class="stu-form">
             <div class="field"><label>كود المادة</label><input name="code" value="${esc(lecture.code)}" maxlength="20" required dir="ltr"></div>
             <div class="field"><label>اسم المادة</label><input name="name" value="${esc(lecture.name)}" maxlength="120" required></div>
-            <div class="field"><label>المستوى / الفرقة</label><input name="level" value="${esc(lecture.level || '')}" maxlength="40" placeholder="الثالثة"></div>
+            <div class="field"><label>المستوى / الفرقة</label>
+              <select name="level">
+                <option value="">بدون مستوى</option>
+                ${['1', '2', '3', '4'].map((n) => `<option value="${n}"${String(lecture.level) === n ? ' selected' : ''}>الفرقة ${['الأولى', 'الثانية', 'الثالثة', 'الرابعة'][Number(n) - 1]}</option>`).join('')}
+              </select></div>
+            <div class="field"><label>القسم (اختياري)</label><input name="department" value="${esc(lecture.department || '')}" maxlength="80" placeholder="تمريض باطني"></div>
             <button class="btn btn-p" type="submit">${icon('check')}حفظ البيانات</button>
           </form>
           <p class="tiny muted" style="margin:10px 0 0">تغيير الكود أو الاسم مش بيأثر على الجلسات ولا على الحضور — كلهم مرتبطين برقم المادة.</p>

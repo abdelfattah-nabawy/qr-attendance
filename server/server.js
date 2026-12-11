@@ -441,6 +441,7 @@ app.get('/me', requireStudent, (req, res) => {
   const inbox = N.forStudent(student.id, { limit: 5 });
   res.send(VStu.mePage({
     student: { ...student, statusHint: S.statusHint(student.status), nationalMasked: S.maskNationalId(student) },
+    courses: ATT.studentCourses(student.id),
     stats: { attended, total, pct: total ? Math.round((attended / total) * 100) : 0 },
     records,
     unread: inbox.unread,
@@ -1134,7 +1135,7 @@ app.get('/courses/:id', courseAdmin, (req, res) => renderCourse(req, res));
 
 app.post('/courses/:id', courseAdmin, (req, res) => {
   const result = C.update(req.params.id, {
-    code: req.body.code, name: req.body.name, level: req.body.level
+    code: req.body.code, name: req.body.name, level: req.body.level, department: req.body.department
   }, req.user);
   if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
   res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
@@ -1373,8 +1374,9 @@ app.post('/lectures', adminOnly, (req, res) => {
   if (!code || !name) return res.redirect('/lectures');
   const owner = req.body.owner_user_id ? Number(req.body.owner_user_id) : null;
   const ownerUser = owner ? U.byId(owner) : null;
-  const created = db.prepare('INSERT INTO lectures (code, name, level, lecturer, owner_user_id) VALUES (?,?,?,?,?)')
+  const created = db.prepare('INSERT INTO lectures (code, name, level, department, lecturer, owner_user_id) VALUES (?,?,?,?,?,?)')
     .run(code, name, String(req.body.level || '').trim().slice(0, 40) || null,
+      String(req.body.department || '').trim().slice(0, 80) || null,
       ownerUser ? ownerUser.name : null, ownerUser && ownerUser.role === 'faculty' ? ownerUser.id : null);
   if (ownerUser && ownerUser.role === 'faculty') C.attachOwner(created.lastInsertRowid, ownerUser.id, req.user);
   A.log(db, req.user, 'lecture.create', code);
@@ -1773,6 +1775,160 @@ app.get('/healthz', (req, res) => {
     staff: U.countByRole(),
     demo: D.demoCount()
   });
+});
+
+/* =======================================================================
+   v7: الأعذار · سجل التغييرات · الحرمان · كشوف Excel · استيراد الموظفين
+   ======================================================================= */
+const EX = require('./src/excuses');
+const REG = require('./src/regulation');
+const XP = require('./src/exports');
+const SI = require('./src/staff-import');
+const V7 = require('./src/views-v7');
+
+function xlsx(res, out) {
+  if (!out) return res.status(404).send(V.errorPage({ user: null, code: 404, message: 'مفيش بيانات للكشف ده.' }));
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(out.file);
+}
+
+/* ---------- أعذار الغياب (شئون الطلاب) ---------- */
+app.get('/affairs/excuses', studentAdmin, (req, res) => {
+  const status = String(req.query.status || 'pending');
+  res.send(V7.affairsExcusesPage({
+    user: req.user,
+    rows: EX.list({ status, limit: 300 }),
+    counts: EX.counts(),
+    filters: { status },
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.get('/affairs/excuses/:id/image', studentAdmin, (req, res) => {
+  const img = EX.image(Number(req.params.id));
+  if (!img) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'مفيش صورة للعذر ده.' }));
+  res.setHeader('Content-Type', img.mime);
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  res.send(img.buffer);
+});
+
+app.post('/affairs/excuses/:id/review', studentAdmin, (req, res) => {
+  const out = EX.review(Number(req.params.id), String(req.body.decision || ''), req.user, req.body.note);
+  res.redirect('/affairs/excuses?' + (out.ok
+    ? 'notice=' + encodeURIComponent('تم تحديث حالة العذر.')
+    : 'e=' + encodeURIComponent(out.error)));
+});
+
+/* ---------- سجل التغييرات ---------- */
+app.get('/affairs/audit', studentAdmin, (req, res) => {
+  const filters = {
+    action: String(req.query.action || '').slice(0, 60),
+    actor: String(req.query.actor || '').slice(0, 60),
+    q: String(req.query.q || '').slice(0, 80),
+    from: String(req.query.from || '').slice(0, 10),
+    to: String(req.query.to || '').slice(0, 10)
+  };
+  const where = [];
+  const params = [];
+  if (filters.action) { where.push('action = ?'); params.push(filters.action); }
+  if (filters.actor) { where.push('actor = ?'); params.push(filters.actor); }
+  if (filters.q) { where.push('detail LIKE ?'); params.push('%' + filters.q + '%'); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(filters.from)) { where.push('at >= ?'); params.push(filters.from + 'T00:00:00'); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(filters.to)) { where.push('at <= ?'); params.push(filters.to + 'T23:59:59'); }
+  const rows = db.prepare(`SELECT * FROM audit ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY id DESC LIMIT 300`).all(...params);
+  const actions = db.prepare('SELECT DISTINCT action FROM audit ORDER BY action').all().map((r) => r.action);
+  res.send(V7.affairsAuditPage({ user: req.user, rows, filters, actions }));
+});
+
+/* ---------- الحرمان والإنذارات ---------- */
+app.get('/affairs/deprived', studentAdmin, (req, res) => {
+  const t = REG.thresholds();
+  const reports = ATT.lectureList().map((l) => {
+    if (!l.roster_count) return { lecture: l, skipped: true };
+    const rep = ATT.courseReport(l.id);
+    return rep || { lecture: l, skipped: true };
+  });
+  res.send(V7.affairsDeprivedPage({ user: req.user, reports, filters: t }));
+});
+
+/* ---------- كشوف Excel ---------- */
+app.get('/courses/:id/export.xlsx', courseAdmin, (req, res) => {
+  A.log(db, req.user, 'export.attendance_xlsx', String(req.params.id));
+  xlsx(res, XP.attendanceSheet(Number(req.params.id)));
+});
+
+app.get('/affairs/level/:level/export.xlsx', studentAdmin, (req, res) => {
+  A.log(db, req.user, 'export.level_xlsx', String(req.params.level));
+  xlsx(res, XP.levelSheet(String(req.params.level)));
+});
+
+app.get('/affairs/students/:id/absences.xlsx', studentAdmin, (req, res) => {
+  A.log(db, req.user, 'export.student_xlsx', String(req.params.id));
+  xlsx(res, XP.studentSheet(String(req.params.id)));
+});
+
+/* ---------- نقل طالب بين الفرق ---------- */
+app.post('/affairs/students/:id/level', studentAdmin, (req, res) => {
+  const level = REG.levelNum(req.body.level);
+  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(req.params.id));
+  if (!student) return res.redirect('/affairs?e=' + encodeURIComponent('الطالب غير موجود.'));
+  if (!level) return res.redirect('/affairs/' + encodeURIComponent(student.id) + '/edit?e=' + encodeURIComponent('اختار الفرقة.'));
+  db.prepare('UPDATE students SET level = ? WHERE id = ?').run(level, student.id);
+  A.log(db, req.user, 'student.level', `${student.id} → ${level}`);
+  res.redirect('/affairs/' + encodeURIComponent(student.id) + '/edit?notice=' + encodeURIComponent('تم نقل الطالب إلى ' + REG.levelLabel(level) + '.'));
+});
+
+/* ---------- استيراد حسابات الدكاترة وشئون الطلاب ---------- */
+app.get('/admin/staff/import', adminOnly, (req, res) => {
+  res.send(V7.staffImportPage({
+    user: req.user,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/admin/staff/import', adminOnly, (req, res) => {
+  const payload = { text: req.body.text, base64: req.body.filebase64, filename: req.body.filename };
+  if (!String(payload.text || '').trim() && !String(payload.base64 || '').trim()) {
+    return res.redirect('/admin/staff/import?e=' + encodeURIComponent('ارفع ملف أو الصق الصفوف الأول.'));
+  }
+  if (String(req.body.mode || 'preview') === 'commit') {
+    const out = SI.commit(payload, req.user);
+    if (!out.ok) return res.redirect('/admin/staff/import?e=' + encodeURIComponent(out.error));
+    return res.send(V7.staffImportPage({ user: req.user, result: out }));
+  }
+  const pre = SI.preview(payload);
+  if (!pre.ok) return res.redirect('/admin/staff/import?e=' + encodeURIComponent(pre.error));
+  res.send(V7.staffImportPage({ user: req.user, preview: pre }));
+});
+
+/* ---------- الطالب: أعذاري ---------- */
+app.get('/me/excuses', requireStudent, (req, res) => {
+  const inbox = N.forStudent(req.student.id, { limit: 1 });
+  res.send(V7.studentExcusesPage({
+    student: req.student,
+    absences: EX.absencesFor(req.student.id),
+    excuses: EX.list({ status: 'all', studentId: req.student.id }),
+    unread: inbox.unread,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 200) : null
+  }));
+});
+
+app.post('/me/excuses', requireStudent, (req, res) => {
+  const out = EX.submit({
+    studentId: req.student.id,
+    sessionId: req.body.session_id,
+    reason: req.body.reason,
+    imageBase64: req.body.image_base64,
+    imageMime: req.body.image_mime
+  });
+  if (!out.ok) return res.redirect('/me/excuses?e=' + encodeURIComponent(out.error));
+  res.redirect('/me/excuses?notice=' + encodeURIComponent('تم إرسال العذر — شئون الطلاب هتراجعه.'));
 });
 
 /* ---------- errors ---------- */
