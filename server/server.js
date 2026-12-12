@@ -237,9 +237,18 @@ const settingsOf = (row) => ({
   device: true, deviceLock: true, deviceLockMinutes: 30, gps: false, radius: 150, strictGps: false,
   ...(JSON.parse(row.settings || '{}'))
 });
-/* عنوان العميل من req.ip (trust proxy مضبوط على ١، فـ Express بياخد آخر هوب من X-Forwarded-For
-   اللي الوكيل ضافه). أول مدخل في الهيدر بيتحكم فيه المستدعي، فمينفعش نستخدمه. */
-const clientIp = (req) => String(req.ip || (req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+/* عنوان العميل الحقيقي خلف Cloudflare + Render:
+   - cf-connecting-ip بيحطه Cloudflare ومش بيقبل تزوير.
+   - لو مش موجود، آخر قيمة في X-Forwarded-For هي اللي الوكيل القريب ضافها (أول قيمة
+     المستدعي بيتحكم فيها، وده اللي كان بيسمح بتجاوز كل الحدود).
+   - لو مفيش أي هيدر، عنوان السوكيت. */
+const clientIp = (req) => {
+  const cf = String(req.get('cf-connecting-ip') || '').trim();
+  if (cf) return cf;
+  const xff = String(req.get('x-forwarded-for') || '').split(',').map((v) => v.trim()).filter(Boolean);
+  if (xff.length) return xff[xff.length - 1];
+  return String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+};
 const nowIso = () => new Date().toISOString();
 /* خلية CSV: أي قيمة بتبدأ بـ = + - @ تاب أو CR بتتسبق بفاصلة عليا عشان Excel
    ما ينفّذهاش كمعادلة (طالب يقدر يحدد اسمه الظاهر). */
