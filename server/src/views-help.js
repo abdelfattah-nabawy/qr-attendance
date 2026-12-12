@@ -11,7 +11,7 @@ function helpPanel(role) {
   const label = HELP.ROLES[role] || 'مستخدم';
   const chips = HELP.chips(role, 6);
   return `
-<link rel="stylesheet" href="/help.css">
+<link rel="stylesheet" href="${require('./views').asset('/help.css')}">
 <style>
   /* قاعدة أساسية جوّه الصفحة نفسها: اللوحة display:flex، فمن غير [hidden] دي
      كانت بتفضل ظاهرة بعد القفل حتى لو ملف الستايل ماوصلش. */
