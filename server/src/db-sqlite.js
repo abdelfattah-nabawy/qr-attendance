@@ -532,6 +532,8 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('sessions', 'is_demo', 'INTEGER');
   addColumn('excuses', 'is_demo', 'INTEGER');
   addColumn('timetable_slots', 'kind', 'TEXT');
+  addColumn('letters', 'guardian', 'TEXT');
+  addColumn('letters', 'lecture_id', 'INTEGER');
   addColumn('timetable_slots', 'hours', 'REAL');
   addColumn('enrollments', 'is_demo', 'INTEGER');
   addColumn('attendance', 'is_demo', 'INTEGER');

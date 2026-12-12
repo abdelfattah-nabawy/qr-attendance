@@ -502,7 +502,7 @@ async function deprivedSheet({ lecture, report, owner, kind = null }) {
 /* =======================================================================
    خطاب إنذار للطالب وولي الأمر — مرقّم ومؤرّخ، من غير نسب أو أسماء مواد
    ======================================================================= */
-async function warningLetter({ student, letterNo, kind = 'warn', note = null, guardian = null }) {
+async function warningLetter({ student, letterNo, kind = 'warn', note = null, guardian = null, details = null }) {
   const { doc, fonts } = await makeDoc('خطاب إنذار');
   const sheet = new Sheet(doc, fonts, {
     org: 'كلية التمريض', subtitle: 'شئون الطلاب', title: 'خطاب إنذار'
@@ -511,14 +511,20 @@ async function warningLetter({ student, letterNo, kind = 'warn', note = null, gu
   const title = kind === 'deprive' ? 'خطاب حرمان من دخول الامتحان' : 'خطاب إنذار بالغياب';
   sheet.title(title, `رقم ${letterNo}`);
 
-  sheet.fields([
+  const headFields = [
     ['التاريخ', fmtDate(new Date().toISOString())],
     ['رقم الخطاب', String(letterNo)],
     ['اسم الطالب', student.name],
     ['رقم الجلوس', student.id],
     ['الفرقة', student.group_name || (student.level ? String(student.level) : '—')],
     ['ولي الأمر', guardian || '—']
-  ], 2);
+  ];
+  if (details) {
+    headFields.push(['المقرر', details.course || '—']);
+    headFields.push(['الغياب', details.absences == null ? '—' : `${details.absences} من ${details.counted}`]);
+    headFields.push(['نسبة الغياب', details.pct == null ? '—' : `${details.pct}%`]);
+  }
+  sheet.fields(headFields, 2);
 
   const body = kind === 'deprive'
     ? [

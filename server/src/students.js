@@ -439,7 +439,7 @@ function resetAccount(studentId, actor) {
   const row = db.prepare('SELECT id FROM students WHERE id = ?').get(String(studentId));
   const fresh = row ? db.prepare('SELECT * FROM students WHERE id = ?').get(row.id) : null;
   db.prepare(`UPDATE students SET token_version = token_version + 1, failed_logins = 0, locked_until = NULL,
-      password_hash = ?, must_change_password = 1 WHERE id = ?`)
+      bound_device = NULL, password_hash = ?, must_change_password = 1 WHERE id = ?`)
     .run(fresh ? hashPassword(String(fresh.id)) : null, studentId);
   audit.log(db, actor, 'student.reset', studentId);
 }

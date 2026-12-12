@@ -71,6 +71,19 @@ function navFor(user) {
       ['/admin/system', 'system', 'النظام']
     ];
   }
+  if (user.role === 'dean' || user.role === 'vice_dean') {
+    return [
+      ['/admin', 'dashboard', 'لوحة الكلية'],
+      ['/courses', 'courses', 'المواد'],
+      ['/affairs/reports', 'reports', 'تقارير الحضور'],
+      ['/affairs/warnings', 'warnings', 'الإنذارات'],
+      ['/affairs/deprived', 'deprived', 'الحرمان'],
+      ['/affairs/letters', 'letters', 'الخطابات'],
+      ['/audit', 'audit', 'سجل التغييرات'],
+      ['/timetable', 'timetable', 'الجدول'],
+      ['/stats', 'stats', 'الإحصائيات']
+    ];
+  }
   if (user.role === 'affairs' || user.role === 'affairs_manager') {
     return [
       ['/affairs', 'affairs', 'الطلاب'],
@@ -123,6 +136,8 @@ function layout({ title, user, body, active = '', bodyClass = '', wide = false }
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1220">
 <title>${esc(title)} · حضور</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#0d7a6f"/><path d="M7 7h4v4H7zM13 7h4v4h-4zM7 13h4v4H7zM14 14h3v3h-3z" fill="#fff"/></svg>')}">
 </head>
@@ -139,6 +154,7 @@ ${user ? `<header class="topbar"><div class="topbar-in">
 <div class="toast" id="toast"><span id="toast-tx"></span></div>
 <script src="/qrcode.js" defer></script>
 <script src="/app.js" defer></script>
+<script>if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); }); }</script>
 </body>
 </html>`;
 }

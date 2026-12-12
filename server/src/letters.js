@@ -32,15 +32,16 @@ function letterNo(row) {
   return letterNoOf(yearNow(), row.seq);
 }
 
-function issue({ studentId, kind = 'warn', note = null, lectureId = null }, actor) {
+function issue({ studentId, kind = 'warn', note = null, lectureId = null, guardian = null }, actor) {
   const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(studentId || ''));
   if (!student) return { ok: false, error: 'الطالب غير موجود.' };
   const k = KINDS[kind] ? kind : 'warn';
   const { seq } = nextSeq(k);
   const at = new Date().toISOString();
-  const info = db.prepare(`INSERT INTO letters (seq, kind, student_id, lecture_id, note, created_at, created_by)
-    VALUES (?,?,?,?,?,?,?)`).run(seq, k, student.id, lectureId ? Number(lectureId) : null,
-    String(note || '').slice(0, 300) || null, at, actor ? actor.username : null);
+  const info = db.prepare(`INSERT INTO letters (seq, kind, student_id, lecture_id, note, guardian, created_at, created_by)
+    VALUES (?,?,?,?,?,?,?,?)`).run(seq, k, student.id, lectureId ? Number(lectureId) : null,
+    String(note || '').slice(0, 300) || null, String(guardian || '').trim().slice(0, 80) || null,
+    at, actor ? actor.username : null);
   const row = db.prepare('SELECT * FROM letters WHERE id = ?').get(info.lastInsertRowid);
   audit.log(db, actor, 'letter.issue', `${k}:${letterNo(row)}:${student.id}`);
   return { ok: true, letter: row, student, no: letterNo(row) };

@@ -2300,17 +2300,35 @@ app.get('/affairs/letters', oversightView, (req, res) => {
   res.send(V7.affairsLettersPage({
     user: req.user,
     rows: LETTERS.list({ kind: req.query.kind || null, studentId: req.query.student || null }),
+    letterPrefill: String(req.query.student || ''),
     notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
     error: req.query.e ? String(req.query.e).slice(0, 200) : null
   }));
 });
 
+/** تفاصيل المقرر والغياب اللي بتتطبع في الخطاب (ولو المادة اتحددت) */
+function letterDetails(letter) {
+  if (!letter || !letter.lecture_id) return null;
+  try {
+    const rep = ATT.courseReport(letter.lecture_id);
+    if (!rep) return null;
+    const me = rep.students.find((s) => s.id === String(letter.student_id));
+    if (!me) return { course: rep.lecture.code + ' — ' + rep.lecture.name, absences: null, counted: null, pct: null };
+    return {
+      course: rep.lecture.code + ' — ' + rep.lecture.name,
+      absences: me.absent, counted: me.counted, pct: me.absencePct
+    };
+  } catch (e) { return null; }
+}
+
 app.post('/affairs/students/:id/letter', studentAdmin, (req, res, next) => {
+  const guardian = String(req.body.guardian || '').trim().slice(0, 80) || null;
   const out = LETTERS.issue({
     studentId: req.params.id,
     kind: req.body.kind === 'deprive' ? 'deprive' : 'warn',
     note: req.body.note,
-    lectureId: req.body.lecture_id || null
+    lectureId: req.body.lecture_id || null,
+    guardian
   }, req.user);
   if (!out.ok) return res.redirect('/affairs/letters?e=' + encodeURIComponent(out.error));
   PDF.warningLetter({
@@ -2318,7 +2336,8 @@ app.post('/affairs/students/:id/letter', studentAdmin, (req, res, next) => {
     letterNo: out.no,
     kind: out.letter.kind,
     note: out.letter.note,
-    guardian: String(req.body.guardian || '').trim().slice(0, 80) || null
+    guardian: guardian || out.student.guardian_name || null,
+    details: letterDetails(out.letter)
   }).then((buf) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="letter-${out.no}.pdf"`);
@@ -2333,7 +2352,8 @@ app.get('/affairs/letters/:id.pdf', oversightView, (req, res, next) => {
   if (!student) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الطالب غير موجود.' }));
   PDF.warningLetter({
     student, letterNo: LETTERS.letterNo(letter), kind: letter.kind, note: letter.note,
-    guardian: student.guardian_name || null
+    guardian: letter.guardian || student.guardian_name || null,
+    details: letterDetails(letter)
   }).then((buf) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="letter-${LETTERS.letterNo(letter)}.pdf"`);

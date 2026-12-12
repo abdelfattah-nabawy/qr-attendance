@@ -145,6 +145,11 @@ function affairsDeprivedPage({ user, reports = [], filters = {}, notice = null, 
         <td class="nowrap"><span class="badge ${s.statusBadge}">${esc(s.statusLabel)}</span></td>
         <td class="tiny">${s.absenceDates.slice(0, 5).map((d) => fmtDayShort(d)).join(' · ')}${s.absenceDates.length > 5 ? ' …' : ''}</td>
         <td class="nowrap noprint">
+          <form method="post" action="/affairs/students/${encodeURIComponent(s.id)}/letter" style="display:inline">
+            <input type="hidden" name="lecture_id" value="${rep.lecture.id}">
+            <input type="hidden" name="kind" value="${s.status === 'deprived' || s.status === 'withdrawn' ? 'deprive' : 'warn'}">
+            <button class="btn btn-p btn-sm">${icon('check')}إصدار خطاب</button>
+          </form>
           <a class="btn btn-o btn-sm" href="/courses/${rep.lecture.id}/deprived.pdf">${icon('down')}كشف المادة PDF</a>
         </td>
       </tr>`).join('');
@@ -322,7 +327,7 @@ function staffImportPage({ user, preview = null, result = null, notice = null, e
 /* =======================================================================
    شئون الطلاب: الخطابات الصادرة (إنذار / حرمان)
    ======================================================================= */
-function affairsLettersPage({ user, rows = [], notice = null, error = null }) {
+function affairsLettersPage({ user, rows = [], notice = null, error = null, letterPrefill = '' }) {
   const KIND = { warn: 'إنذار بالغياب', deprive: 'حرمان من الامتحان' };
   const body = rows.length ? rows.map((r) => `
     <tr>
@@ -348,7 +353,7 @@ function affairsLettersPage({ user, rows = [], notice = null, error = null }) {
       <div class="card-b">
         <form method="post" action="/affairs/students/__sid__/letter" id="letter-form" class="form-grid">
           <div class="field"><label>رقم الطالب</label>
-            <input name="student_id" id="letter-sid" placeholder="20235001" required></div>
+            <input name="student_id" id="letter-sid" placeholder="20235001" value="${esc(letterPrefill || '')}" required></div>
           <div class="field"><label>نوع الخطاب</label>
             <select name="kind">
               <option value="warn">إنذار بالغياب</option>

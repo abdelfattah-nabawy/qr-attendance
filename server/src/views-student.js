@@ -8,7 +8,8 @@ function authShell({ title, body }) {
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1220">
-<title>${esc(title)} · حضور</title><link rel="stylesheet" href="/app.css"></head>
+<title>${esc(title)} · حضور</title><link rel="stylesheet" href="/app.css">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"></head>
 <body class="login-body">
 <div class="login-wrap wide-auth">
   <div class="login-brand"><span class="brand-mark" style="width:46px;height:46px;border-radius:14px">${icon('qr')}</span>
@@ -138,7 +139,8 @@ function studentShell({ title, student, body, unread = 0 }) {
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1220">
-<title>${esc(title)} · حضور</title><link rel="stylesheet" href="/app.css"></head>
+<title>${esc(title)} · حضور</title><link rel="stylesheet" href="/app.css">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"></head>
 <body class="checkin-body">
 <div class="stu-wrap">
   <div class="stu-top"><div class="brand"><span class="brand-mark" style="width:34px;height:34px;border-radius:10px">${icon('qr')}</span>

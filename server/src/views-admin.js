@@ -234,6 +234,9 @@ function studentEditPage({ user, student, error }) {
         <div class="card-b" style="display:grid;gap:8px">
           ${student.status !== 'active' ? `<form method="post" action="/affairs/approve/${encodeURIComponent(student.id)}"><button class="btn btn-p btn-block">تفعيل الحساب</button></form>` : ''}
           ${student.status !== 'blocked' ? `<form method="post" action="/affairs/block/${encodeURIComponent(student.id)}"><button class="btn btn-d btn-block">حظر الحساب</button></form>` : ''}
+          ${student.bound_device ? `<form method="post" action="/affairs/students/${encodeURIComponent(student.id)}/device">
+            <input type="hidden" name="action" value="release">
+            <button class="btn btn-o btn-block">فكّ ربط الجهاز</button></form>` : ''}
           <form method="post" action="/affairs/reset/${encodeURIComponent(student.id)}"
             onsubmit="return confirm('إعادة تعيين الحساب؟')"><button class="btn btn-o btn-block">إعادة تعيين (إخراج كل جلساته)</button></form>
           <p class="tiny muted">الحظر يوقف الدخول وتسجيل الحضور فورًا. إعادة التعيين تفكّ القفل وتُلغي الجلسات، ولا تحذف الحضور.</p>
