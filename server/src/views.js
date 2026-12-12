@@ -51,6 +51,10 @@ const icon = (name, cls) => `<svg viewBox="0 0 24 24" fill="none" stroke="curren
 let pendingBadge = 0;
 const setPendingBadge = (n) => { pendingBadge = Number(n) || 0; };
 
+/** بصمة نسخة الأصول: بتتغيّر مع كل نشر فالمتصفح مايستخدمش CSS قديم من الكاش */
+const ASSET_V = String(process.env.RENDER_GIT_COMMIT || process.env.APP_VERSION || Date.now()).slice(0, 10);
+const asset = (href) => href + (href.includes('?') ? '&' : '?') + 'v=' + ASSET_V;
+
 function navFor(user) {
   if (!user) return [];
   if (user.role === 'admin') {
@@ -158,8 +162,12 @@ function layout({ title, user, body, active = '', bodyClass = '', wide = false }
      وعلى الموبايل الصف بيتخفي فالقائمة لوحدها بتكفي، وعنوانها اسم القسم الحالي. */
   const activeLabel = (navItems.find(([, key]) => key === active) || [null, null, 'المزيد'])[2];
   const nav = user ? `<nav class="topnav">${primary.map(navLink).join('')}</nav>
-  <details class="navmore"><summary><span class="sm-hide">${more.length ? 'المزيد' : 'القائمة'}</span><span class="sm-show">${activeLabel}</span></summary><div class="navmenu">
-    <div class="navmenu-head">${activeLabel}</div>${navItems.map(navLink).join('')}</div></details>` : '';
+  <details class="navmore"><summary><span class="sm-hide">${more.length ? 'المزيد' : 'القائمة'}</span><span class="sm-show">${activeLabel}</span></summary>
+    <div class="navmenu">
+      <div class="navmenu-head">${activeLabel}</div>
+      <div class="navmenu-desk">${more.map(navLink).join('')}</div>
+      <div class="navmenu-mob">${navItems.map(navLink).join('')}</div>
+    </div></details>` : '';
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -169,7 +177,7 @@ function layout({ title, user, body, active = '', bodyClass = '', wide = false }
 <title>${esc(title)} · حضور</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="${asset('/app.css')}">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#0d7a6f"/><path d="M7 7h4v4H7zM13 7h4v4h-4zM7 13h4v4H7zM14 14h3v3h-3z" fill="#fff"/></svg>')}">
 </head>
 <body class="${bodyClass}">
@@ -183,9 +191,13 @@ ${user ? `<header class="topbar"><div class="topbar-in">
 </div></header>` : ''}
 <main class="shell${wide ? ' wide' : ''}">${body}</main>
 <div class="toast" id="toast"><span id="toast-tx"></span></div>
+<script>(function(){var d=document.querySelector('.navmore');if(!d)return;
+  document.addEventListener('click',function(e){if(d.open&&!d.contains(e.target))d.open=false;});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')d.open=false;});
+  d.addEventListener('click',function(e){if(e.target.closest('a'))d.open=false;});})();</script>
 ${user ? require('./views-help').helpPanel(user.role) : ''}
-<script src="/qrcode.js" defer></script>
-<script src="/app.js" defer></script>
+<script src="${asset('/qrcode.js')}" defer></script>
+<script src="${asset('/app.js')}" defer></script>
 <script>if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); }); }</script>
 </body>
 </html>`;
@@ -217,7 +229,7 @@ function landingPage() {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1220">
 <title>حضور · نظام حضور المحاضرات بالـ QR</title>
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="${asset('/app.css')}">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#0d7a6f"/><path d="M7 7h4v4H7zM13 7h4v4h-4zM7 13h4v4H7zM14 14h3v3h-3z" fill="#fff"/></svg>')}">
 </head>
 <body class="land-body">
@@ -268,7 +280,7 @@ function loginPage({ door = null, error = null, next = '/' }) {
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(meta.title)} · حضور</title><link rel="stylesheet" href="/app.css"></head>
+<title>${esc(meta.title)} · حضور</title><link rel="stylesheet" href="${asset('/app.css')}"></head>
 <body class="login-body">
 <div class="login-wrap">
   <a class="login-brand" href="/"><span class="brand-mark" style="width:46px;height:46px;border-radius:14px">${icon('qr')}</span>
@@ -543,6 +555,7 @@ function errorPage({ user, code = 404, message = 'الصفحة غير موجود
 }
 
 module.exports = {
+  asset,
   esc, icon, layout, landingPage, loginPage, dashboardPage, sessionsPage, lecturesPage, errorPage,
   statusBadge, setPendingBadge, ROLE_LABEL, roleLabel, navFor,
   fmtTime, fmtDate, fmtDayShort, weekday, pct, initials, TZ
