@@ -155,6 +155,7 @@ ${user ? `<header class="topbar"><div class="topbar-in">
 </div></header>` : ''}
 <main class="shell${wide ? ' wide' : ''}">${body}</main>
 <div class="toast" id="toast"><span id="toast-tx"></span></div>
+${user ? require('./views-help').helpPanel(user.role) : ''}
 <script src="/qrcode.js" defer></script>
 <script src="/app.js" defer></script>
 <script>if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); }); }</script>
