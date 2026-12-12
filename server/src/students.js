@@ -351,6 +351,7 @@ async function setOwnPassword(student, current, next, confirm) {
   if (!fresh) return { ok: false, error: 'الحساب غير موجود.' };
   const cur = String(current || '');
   /* أول دخول: «الحالية» ممكن تكون الرقم القومي (اللي دخل بيه) أو الرقم الجامعي */
+  /* أول دخول: «الحالية» ممكن تكون الرقم القومي (اللي دخل بيه) أو الرقم الجامعي */
   const okCurrent = fresh.password_hash
     ? await verifyPasswordAsync(cur, fresh.password_hash)
     : (digitsOnly(cur) === digitsOnly(fresh.id) || cur === String(fresh.id) || await checkSecret(fresh, cur));
@@ -359,7 +360,8 @@ async function setOwnPassword(student, current, next, confirm) {
   if (pass.length < 8) return { ok: false, error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' };
   if (confirm !== undefined && pass !== String(confirm || '')) return { ok: false, error: 'كلمة المرور وتأكيدها مش متطابقين.' };
   if (digitsOnly(pass) === digitsOnly(fresh.id)) return { ok: false, error: 'لازم تختار كلمة مرور مختلفة عن الرقم الجامعي.' };
-  db.prepare('UPDATE students SET password_hash = ?, must_change_password = 0 WHERE id = ?')
+  /* token_version بيتزوّد، فكل الجلسات القديمة (بما فيها اللي اتفتحت بالرقم القومي) بتبطل فورًا */
+  db.prepare('UPDATE students SET password_hash = ?, must_change_password = 0, token_version = COALESCE(token_version,0) + 1 WHERE id = ?')
     .run(hashPassword(pass), fresh.id);
   audit.log(db, { username: fresh.id, role: 'student' }, 'student.password.change', '');
   return { ok: true };
@@ -396,12 +398,19 @@ async function login(academicRaw, nationalIdRaw) {
   }
 
   /* أول دخول (لسه مفيش كلمة مرور): الرقم الجامعي في خانة الرقم القومي = كلمة مرور مؤقتة.
-     أول ما تتحط كلمة مرور، الرقم الجامعي في الخانة التانية بيبطل يشتغل تمامًا. */
+     أول ما تتحط كلمة مرور، الرقم الجامعي في الخانة التانية بيبطل يشتغل تمامًا.
+     (قرار المستخدم: المسار ده يفضل زي ما هو.) */
   const secondDigits = digitsOnly(nationalIdRaw);
   const viaAcademic = !student.password_hash && secondDigits === student.id;
 
-  // كلمة المرور لو الطالب حطّها، وإلا الرقم القومي (أول دخول)
-  const match = viaAcademic || await checkSecret(student, nationalIdRaw);
+  /* الإيميل الجامعي بديل أول دخول (لو الطالب عنده إيميل في ملفه): مقارنة بعد trim
+     وتوحيد الحالة، ومفيش أي رد بيكشف الإيميل. */
+  const typedEmail = String(nationalIdRaw || '').trim().toLowerCase();
+  const emailOnFile = String(student.email || '').trim().toLowerCase();
+  const viaEmail = !student.password_hash && !!emailOnFile && typedEmail.indexOf('@') > 0 && typedEmail === emailOnFile;
+
+  // كلمة المرور لو الطالب حطّها، وإلا الرقم القومي / الإيميل / الرقم الجامعي (أول دخول)
+  const match = viaAcademic || viaEmail || await checkSecret(student, nationalIdRaw);
 
   if (!match) {
     const failed = (student.failed_logins || 0) + 1;
@@ -409,10 +418,7 @@ async function login(academicRaw, nationalIdRaw) {
       ? new Date(Date.now() + config.login.lockMinutes * 60000).toISOString() : null;
     db.prepare('UPDATE students SET failed_logins = ?, locked_until = ? WHERE id = ?').run(lock ? 0 : failed, lock, student.id);
     audit.log(db, { username: student.id, role: 'student' }, 'student.login.failed', '');
-    /* تلميح آخر ٤ أرقام من الرقم القومي المسجّل — بس لو جرّب رقمًا قوميًا كاملًا */
-    const triedNid = /^\d{14}$/.test(secondDigits);
-    const nidTail = (!lock && triedNid && student.national_id_tail) ? String(student.national_id_tail) : null;
-    return { ok: false, reason: lock ? 'locked' : 'credentials', minutesLeft: lock ? config.login.lockMinutes : 0, nidTail };
+    return { ok: false, reason: lock ? 'locked' : 'credentials', minutesLeft: lock ? config.login.lockMinutes : 0 };
   }
 
   if (student.status === 'blocked') return { ok: false, reason: 'blocked' };
@@ -427,7 +433,7 @@ async function login(academicRaw, nationalIdRaw) {
   /* نسجّل أول مرة اتفتح فيها الحساب وبأي خانة، عشان شئون الطلاب تعرف الحسابات اللي اتفتحت وإمتى */
   if (!student.first_login_via) {
     db.prepare('UPDATE students SET first_login_via = ?, first_login_at = ? WHERE id = ?')
-      .run(viaAcademic ? 'academic' : 'secret', nowIso(), student.id);
+      .run(viaEmail ? 'email' : (viaAcademic ? 'academic' : 'secret'), nowIso(), student.id);
   }
   audit.log(db, { username: student.id, role: 'student' }, 'student.login', viaAcademic ? 'first-login-academic' : (mustChange ? 'first-login' : ''));
   return { ok: true, student: db.prepare('SELECT * FROM students WHERE id = ?').get(student.id) };
