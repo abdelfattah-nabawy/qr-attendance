@@ -19,6 +19,7 @@ function deptPage({ user, data, notice = null, error = null }) {
       <td class="nowrap">
         <a class="btn btn-o btn-sm" href="/courses/${r.id}/deprived.pdf">${icon('down')}كشف المحرومين</a>
         <a class="btn btn-o btn-sm" href="/courses/${r.id}/export.xlsx">${icon('down')}Excel</a>
+        <a class="btn btn-o btn-sm" href="/dept/courses/${r.id}/report">${icon('chart')}تقرير الطلاب</a>
         <a class="btn btn-o btn-sm" href="/dept/courses/${r.id}">${icon('key')}تعديل</a>
       </td>
     </tr>`).join('');

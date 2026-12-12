@@ -274,7 +274,13 @@ function affairsRosterPage({ user, lecture, roster, summary, notice }) {
       <td class="num nowrap">${esc(r.id)}</td>
       <td class="nowrap">${esc(r.group_label || '—')}</td>
       <td class="nowrap">${r.status === 'active' ? '<span class="badge b-ok">مفعّل</span>' : '<span class="badge b-warn">' + esc(r.status) + '</span>'}</td>
-      <td class="nowrap"><a class="btn btn-o btn-sm" href="/affairs/${encodeURIComponent(r.id)}/edit">تعديل</a></td>
+      <td class="nowrap">
+        <a class="btn btn-o btn-sm" href="/affairs/students/${encodeURIComponent(r.id)}">${icon('eye')}صفحة الطالب</a>
+        <a class="btn btn-o btn-sm" href="/affairs/${encodeURIComponent(r.id)}/edit">تعديل</a>
+        <form method="post" action="/affairs/roster/${lecture.id}/${encodeURIComponent(r.id)}/remove" style="display:inline"
+          onsubmit="return confirm('شيل الطالب من كشف المادة دي؟')">
+          <button class="btn btn-g btn-sm" title="شيل من الكشف">${icon('x')}</button></form>
+      </td>
     </tr>`).join('');
 
   return layout({
@@ -309,6 +315,17 @@ function affairsRosterPage({ user, lecture, roster, summary, notice }) {
         ${rosterSummary(summary)}
         <p class="tiny muted" style="margin-top:12px">الطالب اللي له حساب بالفعل (نفس الرقم الجامعي أو نفس الرقم القومي) بيتضاف للمادة من غير حساب جديد.
           الاسم المسجّل ما بيتغيّرش من الكشف.</p>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-h"><h3>${icon('plus')}ضيف طالب للكشف</h3><span class="pill">بالرقم الجامعي</span></div>
+      <div class="card-b">
+        <form method="post" action="/affairs/roster/${lecture.id}/add" class="row wrap" style="gap:8px;align-items:flex-end">
+          <div class="field" style="max-width:220px"><label>الرقم الجامعي</label>
+            <input name="student_id" placeholder="20240001" required></div>
+          <button class="btn btn-p" type="submit">${icon('plus')}ضيف</button>
+        </form>
+        <p class="tiny muted" style="margin-top:8px">الطالب لازم يكون له حساب في الكلية (من كشف الكلية أو استيراد سابق).</p>
       </div>
     </div>
     <div class="card">

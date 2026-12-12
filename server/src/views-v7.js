@@ -182,6 +182,78 @@ function affairsDeprivedPage({ user, reports = [], filters = {}, notice = null, 
 }
 
 /* =======================================================================
+   صفحة طالب واحد: كل مواده وأغيابه وأعذاره وحالته
+   ======================================================================= */
+function studentCardPage({ user, student, courses = [], excuses = [], letters = [], notice = null }) {
+  const courseRows = courses.map((c) => `
+    <tr>
+      <td><div class="cell-main">${esc(c.lecture.code)} — ${esc(c.lecture.name)}</div>
+        <div class="cell-sub">${esc(c.lecture.department || '')}</div></td>
+      <td class="nowrap num">${c.present} / ${c.total}</td>
+      <td class="nowrap num">${c.absent}${c.excused ? ` <span class="muted tiny">(+${c.excused} معذور)</span>` : ''}</td>
+      <td class="nowrap num"><b>${c.absencePct}%</b></td>
+      <td class="nowrap"><span class="badge ${c.statusBadge || 'b-ok'}">${esc(c.statusLabel || '')}</span></td>
+      <td class="tiny">${(c.dates || []).slice(0, 5).map((d) => fmtDayShort(d)).join(' · ')}${(c.dates || []).length > 5 ? ' …' : ''}</td>
+      <td class="nowrap"><a class="btn btn-o btn-sm" href="/affairs/reports/${c.lecture.id}">${icon('chart')}تقرير المادة</a></td>
+    </tr>`).join('');
+
+  const excuseRows = excuses.map((e) => `
+    <tr>
+      <td class="nowrap tiny">${esc(String(e.submitted_at || '').slice(0, 10))}</td>
+      <td class="tiny">${esc(e.reason || '')}</td>
+      <td class="nowrap">${e.status === 'approved' ? '<span class="badge b-ok">مقبول</span>'
+        : e.status === 'rejected' ? '<span class="badge b-bad">مرفوض</span>' : '<span class="badge b-warn">مستني</span>'}</td>
+    </tr>`).join('');
+
+  const letterRows = letters.map((l) => `
+    <tr>
+      <td class="nowrap num">${esc(String(l.seq || ''))}</td>
+      <td class="nowrap">${l.kind === 'deprive' ? 'حرمان' : 'إنذار'}</td>
+      <td class="nowrap tiny">${esc(String(l.created_at || '').slice(0, 10))}</td>
+      <td class="nowrap"><a class="btn btn-o btn-sm" href="/affairs/letters/${l.id}.pdf" target="_blank">${icon('eye')}PDF</a></td>
+    </tr>`).join('');
+
+  return layout({
+    title: student.name, user, active: 'affairs', wide: true,
+    body: `
+    <div class="page-head">
+      <div><h1>${esc(student.name)}</h1>
+        <p class="muted small">${esc(student.id)} · ${esc(student.group_name || 'بدون فرقة')} ·
+          <span class="badge ${student.status === 'active' ? 'b-ok' : 'b-warn'}">${esc(student.status)}</span>
+          ${Number(student.is_demo) === 1 ? ' <span class="badge b-warn">تجريبي</span>' : ''}</p></div>
+      <div class="row" style="gap:8px">
+        <a class="btn btn-o btn-sm" href="/affairs/students/${encodeURIComponent(student.id)}/absences.xlsx">${icon('down')}كشف الغياب Excel</a>
+        <a class="btn btn-o btn-sm" href="/affairs/${encodeURIComponent(student.id)}/edit">${icon('user')}تعديل البيانات</a>
+        <a class="btn btn-o btn-sm" href="/affairs">${icon('arrow')}قائمة الطلاب</a>
+      </div>
+    </div>
+    ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-h"><h3>${icon('book')}المواد والحضور</h3><span class="pill">${courses.length} مادة</span></div>
+      <div class="card-b" style="padding:0">
+        ${courses.length ? `<table class="table compact">
+          <thead><tr><th>المادة</th><th>حضور / جلسات</th><th>غياب</th><th>نسبة الغياب</th><th>الحالة</th><th>تواريخ الغياب</th><th></th></tr></thead>
+          <tbody>${courseRows}</tbody></table>` : '<div class="card-b muted">الطالب مش مسجّل في أي مادة لسه.</div>'}
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-h"><h3>${icon('mail')}الأعذار</h3><span class="pill">${excuses.length}</span></div>
+      <div class="card-b" style="padding:0">
+        ${excuseRows ? `<table class="table compact"><thead><tr><th>التاريخ</th><th>السبب</th><th>الحالة</th></tr></thead><tbody>${excuseRows}</tbody></table>`
+    : '<div class="card-b muted">مفيش أعذار.</div>'}
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h3>${icon('alert')}الخطابات</h3><span class="pill">${letters.length}</span></div>
+      <div class="card-b" style="padding:0">
+        ${letterRows ? `<table class="table compact"><thead><tr><th>الرقم</th><th>النوع</th><th>التاريخ</th><th></th></tr></thead><tbody>${letterRows}</tbody></table>`
+    : '<div class="card-b muted">مفيش خطابات.</div>'}
+      </div>
+    </div>`
+  });
+}
+
+/* =======================================================================
    الطالب: أعذاري
    ======================================================================= */
 function studentExcusesPage({ student, absences = [], excuses = [], notice = null, error = null, unread = 0 }) {
@@ -399,6 +471,7 @@ function affairsLettersPage({ user, rows = [], notice = null, error = null, lett
 }
 
 module.exports = {
+  studentCardPage,
   affairsExcusesPage, affairsAuditPage, affairsDeprivedPage, studentExcusesPage, staffImportPage,
   affairsLettersPage, STATUS_AR, STATUS_BADGE
 };

@@ -824,6 +824,33 @@ app.get('/affairs/roster/:lectureId/export.csv', studentAdmin, (req, res) => {
   csvSend(res, `roster-${lecture.code}.csv`, rows);
 });
 
+app.post('/affairs/roster/:lectureId/add', studentAdmin, (req, res) => {
+  const lecture = ATT.getLecture(req.params.lectureId);
+  if (!lecture) return res.redirect('/affairs/rosters?e=' + encodeURIComponent('المادة غير موجودة.'));
+  const sid = String(req.body.student_id || '').trim();
+  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(sid);
+  if (!student) {
+    return res.redirect('/affairs/roster/' + lecture.id + '?notice=' + encodeURIComponent('مفيش طالب بالرقم الجامعي ده.'));
+  }
+  const exists = db.prepare('SELECT id FROM enrollments WHERE lecture_id = ? AND student_id = ?').get(lecture.id, student.id);
+  if (!exists) {
+    db.prepare('INSERT INTO enrollments (lecture_id, student_id, group_name, roster_name, created_at, updated_at) VALUES (?,?,?,?,?,?)')
+      .run(lecture.id, student.id, student.group_name || null, student.name, nowIso(), nowIso());
+    A.log(db, req.user, 'roster.add_one', lecture.code + ':' + student.id);
+  }
+  res.redirect('/affairs/roster/' + lecture.id + '?notice=' + encodeURIComponent(
+    exists ? 'الطالب في الكشف بالفعل.' : `اتضاف ${student.name} للكشف.`));
+});
+
+app.post('/affairs/roster/:lectureId/:studentId/remove', studentAdmin, (req, res) => {
+  const lecture = ATT.getLecture(req.params.lectureId);
+  if (!lecture) return res.redirect('/affairs/rosters?e=' + encodeURIComponent('المادة غير موجودة.'));
+  const n = db.prepare('DELETE FROM enrollments WHERE lecture_id = ? AND student_id = ?')
+    .run(lecture.id, String(req.params.studentId)).changes;
+  if (n) A.log(db, req.user, 'roster.remove_one', lecture.code + ':' + req.params.studentId);
+  res.redirect('/affairs/roster/' + lecture.id + '?notice=' + encodeURIComponent(n ? 'اتشال من الكشف.' : 'الطالب مش في الكشف.'));
+});
+
 app.get('/affairs/roster/:lectureId', studentAdmin, (req, res) => {
   const lecture = ATT.getLecture(req.params.lectureId);
   if (!lecture) return res.redirect('/affairs/rosters');
@@ -1589,8 +1616,14 @@ app.post('/sessions', teaching, (req, res) => {
     if (req.user.role === 'admin') closeOpen.run(nowIso()); else closeOpen.run(nowIso(), req.user.id);
     const hours = Math.min(12, Math.max(0.5, Number(req.body.hours) || 1));
     const kind = REG.KINDS.includes(String(req.body.kind)) ? String(req.body.kind) : 'نظري';
+    /* إحداثيات القاعة: الجلسة بتاخد إحداثياتها هي، ولو مفيش بترجع لإحداثيات الكلية */
+    const lat = Number.isFinite(Number(req.body.geo_lat)) && String(req.body.geo_lat || '').trim() !== ''
+      ? Number(req.body.geo_lat) : config.hallLat;
+    const lng = Number.isFinite(Number(req.body.geo_lng)) && String(req.body.geo_lng || '').trim() !== ''
+      ? Number(req.body.geo_lng) : config.hallLng;
+    const geoLabel = String(req.body.geo_label || '').trim().slice(0, 60) || 'القاعة';
     insert.run(id, lecture.id, String(req.body.title || 'محاضرة').trim(), String(req.body.hall || '').trim() || null,
-      req.user.name, 'open', T.newSecret(), settings, config.hallLat, config.hallLng, 'القاعة', nowIso(), req.user.id, hours, kind);
+      req.user.name, 'open', T.newSecret(), settings, lat, lng, geoLabel, nowIso(), req.user.id, hours, kind);
     A.log(db, req.user, 'session.open', id + ' ' + lecture.code);
   });
   tx();
@@ -2361,6 +2394,20 @@ app.get('/affairs/letters/:id.pdf', oversightView, (req, res, next) => {
   }).catch(next);
 });
 
+/* ---------- صفحة طالب واحد ---------- */
+app.get('/affairs/students/:id', oversightView, (req, res) => {
+  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(req.params.id));
+  if (!student) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الطالب غير موجود.' }));
+  res.send(V7.studentCardPage({
+    user: req.user,
+    student,
+    courses: ATT.studentCourses(student.id),
+    excuses: EX.list({ studentId: student.id, status: null, limit: 50 }),
+    letters: LETTERS.list({ studentId: student.id, limit: 50 }),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
+  }));
+});
+
 /* ---------- فكّ ربط جهاز الطالب ---------- */
 app.post('/affairs/students/:id/device', studentAdmin, (req, res) => {
   const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(req.params.id));
@@ -2496,6 +2543,14 @@ app.post('/dept/courses', deptOnly, (req, res) => {
   const out = DEPT.createCourse(req.user, req.body, req.user);
   if (!out.ok) return res.redirect('/dept/courses/new?e=' + encodeURIComponent(out.error));
   res.redirect('/dept?notice=' + encodeURIComponent('تم إنشاء المادة ' + out.lecture.code + '.'));
+});
+
+app.get('/dept/courses/:id/report', deptOnly, (req, res) => {
+  const lecture = ATT.getLecture(req.params.id);
+  if (!lecture) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
+  res.send(VR.courseReportPage({
+    user: req.user, report: ATT.courseReport(lecture.id), base: '/dept/courses', notice: null
+  }));
 });
 
 app.get('/dept/courses/:id', deptOnly, (req, res) => {

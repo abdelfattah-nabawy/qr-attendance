@@ -287,6 +287,10 @@ function dashboardPage({ user, stats, openSession, sessions, lectures, review, s
           </select></div>
         <div class="field"><label>عدد الساعات</label><input name="hours" type="number" min="0.5" max="12" step="0.5" value="1"></div>
         <div class="field"><label>نطاق GPS (متر)</label><input name="radius" type="number" min="20" step="10" value="150"></div>
+        <div class="field"><label>خط عرض القاعة (اختياري)</label>
+          <input name="geo_lat" inputmode="decimal" placeholder="30.5566" dir="ltr"></div>
+        <div class="field"><label>خط طول القاعة (اختياري)</label>
+          <input name="geo_lng" inputmode="decimal" placeholder="31.0106" dir="ltr"></div>
         <div class="field" style="grid-column:1/-1"><button class="btn btn-p btn-lg" type="submit">${icon('play')}بدء الجلسة الآن</button>
           <span class="tiny muted" style="margin-inline-start:10px">تُغلق أي جلسة مفتوحة تلقائيًا.</span></div>
       </form>

@@ -78,6 +78,12 @@ async function main() {
   }
 
   const db = pg.openDb(DB);
+  const dbWrite = (sql) => {
+    if (pg.pgEnabled) { throw new Error('dbWrite not available on Postgres'); }
+    const B = require('better-sqlite3');
+    const w = new B(DB);
+    try { w.prepare(sql).run(); } finally { w.close(); }
+  };
   const admin = client();
   let r = await admin('/login', { form: { username: 'admin', password: ADMIN_PASS, door: 'admin' } });
   check('دخول المدير', r.status === 302, r.status);
@@ -340,6 +346,72 @@ async function main() {
   /* الحسابات الحقيقية ما اتقفلتش */
   const adminExport = await admin('/courses/' + realLecture + '/export.xlsx');
   check('المدير لسه بيصدّر عادي', adminExport.status === 200, adminExport.status);
+
+  /* ---------------- 9) تدقيق مستوى ٣ ---------------- */
+  console.log('\n٩) مستوى ٣ من التدقيق');
+  /* ١١) الخطاب: ولي الأمر + تفاصيل المقرر */
+  const letterRes = await admin('/affairs/students/20240002/letter', { form: { kind: 'deprive', lecture_id: String(lecture.id), guardian: 'أحمد إبراهيم' } });
+  check('إصدار خطاب بيرجّع PDF', letterRes.status === 200 && letterRes.text.startsWith('%PDF'), letterRes.status);
+  const lastLetter = db.prepare('SELECT * FROM letters ORDER BY id DESC').get();
+  check('ولي الأمر محفوظ مع الخطاب', lastLetter && lastLetter.guardian === 'أحمد إبراهيم', lastLetter && lastLetter.guardian);
+  check('والمادة مربوطة بالخطاب', lastLetter && Number(lastLetter.lecture_id) === Number(lecture.id), lastLetter && lastLetter.lecture_id);
+  const reDl = await admin('/affairs/letters/' + lastLetter.id + '.pdf');
+  check('إعادة تنزيل الخطاب شغالة', reDl.status === 200 && reDl.text.startsWith('%PDF'), reDl.status);
+
+  /* ١٢) شاشة الحرمان فيها إصدار خطاب */
+  const depPage = await admin('/affairs/deprived');
+  check('شاشة الحرمان فيها زرار إصدار خطاب', depPage.text.includes('إصدار خطاب') && depPage.text.includes('/letter'), depPage.status);
+
+  /* ١٤) فكّ ربط الجهاز */
+  if (!pg.pgEnabled) {
+    dbWrite("UPDATE students SET bound_device = 'dev-test' WHERE id = '20240002'");
+    const editPage = await admin('/affairs/20240002/edit');
+    check('صفحة الطالب فيها فكّ ربط الجهاز', editPage.text.includes('فكّ ربط الجهاز'), editPage.status);
+  } else {
+    const editPage = await admin('/affairs/20240002/edit');
+    check('صفحة الطالب تفتح', editPage.status === 200 && editPage.text.includes('بيانات الطالب'), editPage.status);
+  }
+
+  /* ١٥) صفحة طالب واحد */
+  const card = await admin('/affairs/students/20240002');
+  check('صفحة الطالب الواحد تفتح', card.status === 200 && card.text.includes('يوسف حسن إبراهيم'), card.status);
+  check('وفيها المواد والأعذار والخطابات', card.text.includes('المواد والحضور') && card.text.includes('الأعذار') && card.text.includes('الخطابات'));
+  check('وفيها كشف غياب Excel', card.text.includes('/absences.xlsx'));
+
+  /* ١٦) ضيف/شيل طالب من الكشف */
+  await admin('/affairs/roster/' + lecture.id + '/add', { form: { student_id: '20240010' } });
+  check('ضيف طالب للكشف', !!db.prepare('SELECT id FROM enrollments WHERE lecture_id = ? AND student_id = ?').get(lecture.id, '20240010'));
+  await admin('/affairs/roster/' + lecture.id + '/20240010/remove', { method: 'POST' });
+  check('وشيله من الكشف', !db.prepare('SELECT id FROM enrollments WHERE lecture_id = ? AND student_id = ?').get(lecture.id, '20240010'));
+
+  /* ١٧) تطبيق قابل للتثبيت */
+  const anyPage = await admin('/admin');
+  check('الصفحات فيها manifest', anyPage.text.includes('/manifest.webmanifest'));
+  check('وفيها تسجيل service worker', anyPage.text.includes('/sw.js'));
+  const swRes = await admin('/sw.js');
+  check('الـ sw.js متخدم من السيرفر', swRes.status === 200 && swRes.text.includes('addEventListener'), swRes.status);
+
+  /* ١٨) روابط العميد */
+  const deanClient = client();
+  await deanClient('/login', { form: { username: 'dean1', password: 'dean1-pass-2', door: 'admin' } });
+  const deanPage = await deanClient('/admin');
+  check('العميد عنده روابط الإشراف', deanPage.status === 200 && deanPage.text.includes('تقارير الحضور') && deanPage.text.includes('سجل التغييرات'), deanPage.status);
+
+  /* ١٩) تقرير مادة للمنسق بأسماء الطلبة */
+  const coordClient = client();
+  await coordClient('/login', { form: { username: 'coord1', password: 'coord1-pass-2', door: 'faculty' } });
+  const coordReport = await coordClient('/dept/courses/' + lecture.id + '/report');
+  check('المنسق بيفتح تقرير مادة بأسماء', coordReport.status === 200 && coordReport.text.includes('يوسف حسن إبراهيم'), coordReport.status);
+
+  /* ٢٠) إحداثيات القاعة للجلسة */
+  const geoOpen = await admin('/sessions', { form: {
+    lecture_id: String(lecture.id), title: 'محاضرة بقاعة محددة', kind: 'نظري', hours: '2',
+    geo_lat: '31.2001', geo_lng: '29.9187', geo_label: 'مدرج الإسكندرية'
+  } });
+  const geoSession = (geoOpen.location || '').split('/session/')[1];
+  const geoRow = db.prepare('SELECT * FROM sessions WHERE id = ?').get(geoSession);
+  check('الجلسة بتاخد إحداثيات القاعة', geoRow && Math.abs(Number(geoRow.geo_lat) - 31.2001) < 0.001, geoRow && geoRow.geo_lat);
+  check('واسم القاعة كمان', geoRow && geoRow.geo_label === 'مدرج الإسكندرية', geoRow && geoRow.geo_label);
 
   /* الرئيسية فيها الأبواب الأربعة */
   const home = await (await fetch(BASE + '/')).text();
