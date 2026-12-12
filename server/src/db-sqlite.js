@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS students (
   mobile TEXT,
   profile_edited_at TEXT,
   national_id_hash_alt TEXT,
+  first_login_via TEXT,
+  first_login_at TEXT,
   is_demo INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS lectures (
@@ -512,6 +514,8 @@ function upgradeUsersTable() {
     ['mobile', 'TEXT'],
     ['profile_edited_at', 'TEXT'],
     ['national_id_hash_alt', 'TEXT'],
+    ['first_login_via', 'TEXT'],
+    ['first_login_at', 'TEXT'],
     ['is_demo', 'INTEGER NOT NULL DEFAULT 0']
   ].forEach(([col, def]) => addColumn('students', col, def));
 
