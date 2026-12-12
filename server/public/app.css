@@ -437,3 +437,62 @@ tr.row-warn td{background:#fff7ed}
 .help-form input{flex:1;border:1px solid #d8e0e5;border-radius:10px;padding:9px 11px;font:14px var(--f)}
 .help-send{border:0;border-radius:10px;background:var(--accent,#0d7a6f);color:#fff;font:600 13px var(--f);padding:0 14px;cursor:pointer}
 @media (max-width:520px){.help-panel{width:calc(100vw - 24px)}.help-wrap{inset-inline-start:12px;bottom:12px}}
+
+/* ===================================================================
+   الهيدر والشل: مايكسرش الصفحة مهما زادت لينكات التنقل
+   =================================================================== */
+html,body{max-width:100%;overflow-x:hidden}
+.topbar-in{flex-wrap:nowrap;gap:12px;min-width:0}
+.topnav{flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}
+.topnav::-webkit-scrollbar{display:none}
+.navmore{position:relative;flex:0 0 auto}
+.navmore>summary{list-style:none;cursor:pointer;padding:7px 12px;border-radius:9px;font-weight:700;font-size:13.5px;
+  color:var(--muted);white-space:nowrap;user-select:none}
+.navmore>summary::-webkit-details-marker{display:none}
+.navmore>summary::after{content:"▾";font-size:10px;margin-inline-start:6px}
+.navmore>summary:hover{background:#f1f5f9;color:var(--ink)}
+.navmore[open]>summary{background:#f1f5f9;color:var(--ink)}
+.navmenu{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:70;display:flex;flex-direction:column;
+  min-width:200px;padding:6px;background:#fff;border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 16px 40px rgba(11,18,32,.16)}
+.navmenu a{display:block;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap}
+.navmenu a:hover{background:#f1f5f9}
+.navmenu a.on{background:var(--brand-l);color:var(--brand-d)}
+.userchip{flex:0 0 auto;max-width:220px}
+.userchip .nm,.userchip .rl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logout-form{flex:0 0 auto}
+.shell{min-width:0;padding-bottom:96px}
+.card,.card-b{min-width:0}
+.card-b{overflow-x:auto}
+table{max-width:100%}
+/* المساحة اللي زرار المساعدة بيقعد فيها مابتغطّيش المحتوى */
+@media (max-width:1100px){
+  .userchip .nm,.userchip .rl{display:none}
+  .userchip{padding:5px}
+  .brand small{display:none}
+}
+@media (max-width:900px){
+  .lo-tx,.lo-sub{display:none}
+  .logoutbtn{padding:8px}
+  .topbar-in{gap:8px;padding:8px 12px}
+  .shell{padding:16px 12px 96px}
+}
+@media (max-width:560px){
+  .topnav a{padding:6px 9px;font-size:12.5px}
+  .navmore>summary{padding:6px 9px;font-size:12.5px}
+  .brand span{font-size:15px}
+}
+
+.navmenu-head{display:none;padding:6px 10px 8px;font-size:11.5px;font-weight:700;color:var(--muted);border-bottom:1px solid var(--line);margin-bottom:4px}
+/* على الموبايل: الصف بيدخل جوّه القائمة، والقائمة بتوريك القسم الحالي */
+@media (max-width:700px){
+  .topnav{display:none}
+  .navmenu-head{display:block}
+  .navmore>summary{max-width:46vw;overflow:hidden;text-overflow:ellipsis}
+  .help-fab{padding:0;width:52px;height:52px;border-radius:50%;justify-content:center}
+  .help-fab span:not(.help-fab-ic){display:none}
+  .help-wrap{inset-inline-start:12px;bottom:12px}
+}
+
+.sm-show{display:none}
+@media (max-width:700px){ .sm-hide{display:none} .sm-show{display:inline} }
