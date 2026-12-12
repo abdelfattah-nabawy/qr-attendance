@@ -29,6 +29,20 @@ function verifyPassword(password, stored) {
   return hash.length === expected.length && crypto.timingSafeEqual(hash, expected);
 }
 
+/** نفس التحقق لكن من غير ما يقفل الـ event loop — scrypt بيتشغّل على pool الـ threads
+ *  بدل ما يوقف السيرفر كله لمدة التحقق. ده مسار تسجيل دخول الطلبة. */
+function verifyPasswordAsync(password, stored) {
+  const [saltHex, hashHex] = String(stored || '').split(':');
+  if (!saltHex || !hashHex) return Promise.resolve(false);
+  const expected = Buffer.from(hashHex, 'hex');
+  return new Promise((resolve) => {
+    crypto.scrypt(String(password), Buffer.from(saltHex, 'hex'), 64, (err, hash) => {
+      if (err || !hash) return resolve(false);
+      resolve(hash.length === expected.length && crypto.timingSafeEqual(hash, expected));
+    });
+  });
+}
+
 function sign(value) {
   return crypto.createHmac('sha256', APP_SECRET).update(value).digest('base64url').slice(0, 32);
 }
@@ -174,7 +188,7 @@ function requireStudent(req, res, next) {
 }
 
 module.exports = {
-  hashPassword, verifyPassword, parseCookies, makeSigned, readSigned,
+  hashPassword, verifyPassword, verifyPasswordAsync, parseCookies, makeSigned, readSigned,
   setSession, clearSession, setStudentSession, clearStudentSession, renewStudentSession,
   attachUser, attachDevice, deviceKey, requireAuth, requireStudent, isApi,
   COOKIE: STAFF_COOKIE, STUDENT_COOKIE, DEVICE_COOKIE, STUDENT_MAX_AGE, STUDENT_RENEW_BELOW_MS
