@@ -92,8 +92,8 @@ const form = (o) => ({ method: 'POST', headers: { 'content-type': 'application/x
     // 6) تلميح آخر ٤ أرقام لما الرقم القومي يغلط
     const c5 = client();
     const r5 = await c5('/student/login', form({ academic_number: B, national_id: '30804051601111' }));
-    check('mismatch shows the last four digits on file', r5.status === 401 && r5.text.includes('ينتهي بـ ٤٢٤٢'), r5.text.slice(0, 200));
-    check('mismatch message points to student affairs', r5.text.includes('راجع شئون الطلاب'));
+    check('mismatch shows no hint about the national ID on file', r5.status === 401 && !/ينتهي بـ/.test(r5.text));
+    check('mismatch uses the generic message', r5.text.includes('غير صحيح'));
 
     // 7) رقم جامعي مش موجود: مفيش تلميح
     const c6 = client();
