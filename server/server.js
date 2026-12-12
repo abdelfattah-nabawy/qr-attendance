@@ -99,8 +99,11 @@ const PORT = config.port;
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.urlencoded({ extended: true, limit: '12mb' }));
-app.use(express.json({ limit: '12mb' }));
+/* الحد العام ١٠٠ كيلوبايت. المسارات اللي بترفع ملف (كشف، أعذار، جدول، موظفين) بتاخد
+   الحد الكبير بنفسها، فالرفع مش متاح لباقي المسارات. */
+const bigBody = [express.urlencoded({ extended: true, limit: '12mb' }), express.json({ limit: '12mb' })];
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+app.use(express.json({ limit: '100kb' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use(attachUser(db));
 
@@ -116,6 +119,17 @@ const CSRF_EXEMPT = [
 app.use((req, res, next) => {
   if (!/^(POST|PUT|PATCH|DELETE)$/i.test(req.method)) return next();
   if (CSRF_EXEMPT.some((rx) => rx.test(req.path))) return next();
+  /* طبقة تانية: أي Origin جاي من موقع تاني بيترفض قبل أي حاجة، حتى لو معاه توكن */
+  const origin = req.get('origin');
+  if (origin) {
+    let host = '';
+    try { host = new URL(origin).host; } catch (e) { host = 'x'; }
+    if (host !== String(req.get('host') || '')) {
+      A.log(db, req.user || 'anonymous', 'csrf.origin_reject', req.method + ' ' + req.path + ' ' + host);
+      if (isApi(req)) return res.status(403).json({ ok: false, reason: 'origin', error: 'الطلب جاي من موقع تاني.' });
+      return res.status(403).send(V.errorPage({ user: req.user, code: 403, message: 'الطلب جاي من موقع تاني، فما اتنفذش.' }));
+    }
+  }
   const expected = csrfToken(req);
   if (!expected) return next();            /* مفيش جلسة — المسار نفسه هو اللي بيرفض */
   const given = String((req.body && req.body._csrf) || req.get('x-csrf-token') || '');
@@ -223,9 +237,24 @@ const settingsOf = (row) => ({
   device: true, deviceLock: true, deviceLockMinutes: 30, gps: false, radius: 150, strictGps: false,
   ...(JSON.parse(row.settings || '{}'))
 });
-const clientIp = (req) => (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
+/* عنوان العميل من req.ip (trust proxy مضبوط على ١، فـ Express بياخد آخر هوب من X-Forwarded-For
+   اللي الوكيل ضافه). أول مدخل في الهيدر بيتحكم فيه المستدعي، فمينفعش نستخدمه. */
+const clientIp = (req) => String(req.ip || (req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
 const nowIso = () => new Date().toISOString();
-const csvCell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+/* خلية CSV: أي قيمة بتبدأ بـ = + - @ تاب أو CR بتتسبق بفاصلة عليا عشان Excel
+   ما ينفّذهاش كمعادلة (طالب يقدر يحدد اسمه الظاهر). */
+/* اسم ملف آمن: ASCII للتوافق + filename* بترميز UTF-8 للأسماء العربية */
+const attachName = (name, inline = false) => {
+  const safe = String(name || 'file').replace(/[\r\n"]/g, '_');
+  const ascii = safe.replace(/[^\x20-\x7e]/g, '_');
+  return (inline ? 'inline' : 'attachment') + '; filename="' + ascii + '"; filename*=UTF-8\'\'' + encodeURIComponent(safe);
+};
+
+const csvCell = (v) => {
+  let s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+};
 const csvRows = (rows) => '\ufeff' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 
 /**
@@ -352,7 +381,7 @@ app.get('/login', (req, res) => {
   }));
 });
 
-app.post('/login', (req, res) => {
+app.post('/login', async (req, res) => {
   const door = DOORS.includes(String(req.body.door)) ? String(req.body.door) : null;
   const next = safeNext(req.body.next);
   const gate = rl.hit('staff-login:' + clientIp(req), 20, 15 * 60000);
@@ -370,7 +399,7 @@ app.post('/login', (req, res) => {
   let user = null;
 
   if (door) {
-    const check = U.authenticate(username, password, door);
+    const check = await U.authenticate(username, password, door);
     if (check.ok) user = check.user;
     /* البوابات أربعة بس: كل بوابة بتقبل الأدوار اللي تحتها */
     else {
@@ -380,14 +409,14 @@ app.post('/login', (req, res) => {
         faculty: ['dept_coordinator']
       }[door] || [];
       for (const r of alt) {
-        const a = U.authenticate(username, password, r);
+        const a = await U.authenticate(username, password, r);
         if (a.ok) { user = a.user; break; }
       }
     }
   } else {
     // بوابة غير محددة (رابط قديم): نجرب الأدوار بالترتيب
     for (const role of DOORS) {
-      const check = U.authenticate(username, password, role);
+      const check = await U.authenticate(username, password, role);
       if (check.ok) { user = check.user; break; }
     }
   }
@@ -567,13 +596,9 @@ app.post('/student/login', async (req, res) => {
       unverified: 'الحساب بانتظار تأكيد البريد الإلكتروني.',
       pending: 'الحساب بانتظار موافقة الإدارة.'
     };
-    /* لو الرقم الجامعي موجود والرقم القومي مش مطابق: نقول آخر ٤ أرقام المسجّلة في كشف الكلية */
-    let msg = messages[result.reason] || 'تعذّر تسجيل الدخول.';
-    if (result.reason === 'credentials' && result.nidTail) {
-      msg = 'الرقم القومي المسجل في كشف الكلية ينتهي بـ ' + arDigits(result.nidTail) + '، لو مش بتاعك راجع شئون الطلاب';
-    }
+    /* رسالة عامة واحدة: مفيش أي تلميح عن الرقم القومي ولا عن وجود الرقم الجامعي */
     return res.status(result.reason === 'locked' ? 429 : 401).send(VStu.studentLoginPage({
-      next, academic, error: msg
+      next, academic, error: messages[result.reason] || 'تعذّر تسجيل الدخول.'
     }));
   }
 
@@ -659,6 +684,15 @@ app.post('/api/code', (req, res) => {
   const code = String(req.body.code || '').replace(/\D/g, '');
   if (code.length !== 6) return res.status(400).json({ ok: false, error: 'الكود ٦ أرقام.' });
 
+  /* حد على الطالب نفسه مش على الـ IP بس: ١٠ محاولات كل ٥ دقايق، وبعدها قفل قصير
+     (نفس النافذة) — ده بيمنع تخمين كود محاضرة من حساب واحد. */
+  const perStudent = rl.hit('code-student:' + student.id, 10, 5 * 60000);
+  if (!perStudent.ok) {
+    return res.status(429).json({
+      ok: false, reason: 'code_limit',
+      error: 'محاولات كتير على الكود. استنى ' + Math.max(1, Math.ceil(perStudent.retryAfter / 60)) + ' دقيقة وجرّب تاني.'
+    });
+  }
   const gate = rl.hit('code:' + clientIp(req), 30, 5 * 60000);
   if (!gate.ok) return res.status(429).json({ ok: false, error: 'محاولات كثيرة، استنى دقيقة.' });
 
@@ -826,7 +860,7 @@ function doRosterImport(req, res, lectureId) {
   rosterFeedback(req, res, lectureId, { summary });
 }
 
-app.post('/affairs/roster/import', studentAdmin, demoRefuseBulk, (req, res) => {
+app.post('/affairs/roster/import', studentAdmin, demoRefuseBulk, ...bigBody, (req, res) => {
   const lectureId = req.body.lecture_id ? Number(req.body.lecture_id) : null;
   if (lectureId && !ATT.getLecture(lectureId)) return renderAffairs(req, res, { notice: 'المادة غير موجودة.' });
   doRosterImport(req, res, lectureId);
@@ -849,7 +883,7 @@ app.get('/affairs/roster/sample.csv', studentAdmin, (req, res) => {
    ======================================================================= */
 function csvSend(res, filename, rows) {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Disposition', attachName(filename));
   res.send(csvRows(rows));
 }
 
@@ -942,7 +976,7 @@ app.get('/affairs/roster/:lectureId', studentAdmin, (req, res) => {
   }));
 });
 
-app.post('/affairs/roster/:lectureId/import', studentAdmin, demoRefuseBulk, (req, res) => {
+app.post('/affairs/roster/:lectureId/import', studentAdmin, demoRefuseBulk, ...bigBody, (req, res) => {
   const lectureId = Number(req.params.lectureId);
   if (!ATT.getLecture(lectureId)) return res.redirect('/affairs/rosters');
   doRosterImport(req, res, lectureId);
@@ -1256,7 +1290,7 @@ app.get('/admin/system/backups/:id/download', adminOnly, (req, res) => {
   A.log(db, req.user, 'backup.download', row.file_name);
   if (fs.existsSync(file)) {
     res.setHeader('Content-Type', isJson ? 'application/json; charset=utf-8' : 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(row.file_name)}"`);
+    res.setHeader('Content-Disposition', attachName(path.basename(row.file_name)));
     res.setHeader('Cache-Control', 'no-store');
     return res.send(fs.readFileSync(file));
   }
@@ -1266,7 +1300,7 @@ app.get('/admin/system/backups/:id/download', adminOnly, (req, res) => {
     return res.status(410).send(V.errorPage({ user: req.user, code: 410, message: 'ملف النسخة مش موجود على القرص، ومفيش نسخة محفوظة في القاعدة.' }));
   }
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.setHeader('Content-Disposition', attachName(name));
   res.setHeader('Cache-Control', 'no-store');
   res.send(stored);
 });
@@ -1318,7 +1352,7 @@ app.get('/admin/timetable/import', adminOnly, (req, res) => {
   }));
 });
 
-app.post('/admin/timetable/import', adminOnly, (req, res) => {
+app.post('/admin/timetable/import', adminOnly, ...bigBody, (req, res) => {
   const filename = String(req.body.filename || 'timetable.csv').slice(0, 120);
   const createDoctors = /^(1|true|yes|on)$/i.test(String(req.body.create_doctors || ''));
   let buffer = null;
@@ -1436,7 +1470,7 @@ const teaching = requireRole('admin', 'faculty', 'dept_coordinator');
    ======================================================================= */
 function sendPdf(res, buffer, filename) {
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+  res.setHeader('Content-Disposition', attachName(filename, true));
   res.setHeader('Cache-Control', 'no-store');
   res.send(buffer);
 }
@@ -2071,6 +2105,13 @@ app.post('/api/handshake', (req, res) => {
 
 app.post('/api/checkin', (req, res) => {
   const { ticket, lat, lng, device } = req.body || {};
+  /* الإحداثيات أرقام بس، ولو جت قيمة مش رقم بنرفض بدل ما نخزّن NaN */
+  const latNum = lat === undefined || lat === null || lat === '' ? null : Number(lat);
+  const lngNum = lng === undefined || lng === null || lng === '' ? null : Number(lng);
+  if ((latNum !== null && (!Number.isFinite(latNum) || Math.abs(latNum) > 90))
+      || (lngNum !== null && (!Number.isFinite(lngNum) || Math.abs(lngNum) > 180))) {
+    return res.status(400).json({ ok: false, error: 'إحداثيات الموقع غير صحيحة.' });
+  }
   if (!req.student) return res.status(401).json({ ok: false, reason: 'login', error: 'سجّل الدخول الأول.' });
   const data = T.readTicket(config.appSecret, ticket);
   if (!data) return res.status(400).json({ ok: false, error: 'انتهت مهلة التسجيل. امسح الكود من جديد.' });
@@ -2347,7 +2388,7 @@ app.get('/admin/staff/import', adminOnly, (req, res) => {
   }));
 });
 
-app.post('/admin/staff/import', adminOnly, (req, res) => {
+app.post('/admin/staff/import', adminOnly, ...bigBody, (req, res) => {
   const payload = { text: req.body.text, base64: req.body.filebase64, filename: req.body.filename };
   if (!String(payload.text || '').trim() && !String(payload.base64 || '').trim()) {
     return res.redirect('/admin/staff/import?e=' + encodeURIComponent('ارفع ملف أو الصق الصفوف الأول.'));
@@ -2375,7 +2416,7 @@ app.get('/me/excuses', requireStudent, (req, res) => {
   }));
 });
 
-app.post('/me/excuses', requireStudent, (req, res) => {
+app.post('/me/excuses', requireStudent, ...bigBody, (req, res) => {
   const out = EX.submit({
     studentId: req.student.id,
     sessionId: req.body.session_id,
@@ -2684,6 +2725,9 @@ app.post('/me/password', requireStudent, async (req, res) => {
     return res.redirect('/me/password?e=' + encodeURIComponent('تعذّر حفظ كلمة المرور، جرّب تاني.'));
   }
   if (!out.ok) return res.redirect('/me/password?e=' + encodeURIComponent(out.error));
+  /* كلمة المرور بتزوّد token_version، فبنصدر جلسة جديدة فورًا وإلا الطالب هيتقفل بره بنفسه */
+  const fresh = reloadStudent(req.student.id);
+  if (fresh) setStudentSession(res, fresh);
   res.redirect('/me/password?saved=1');
 });
 
