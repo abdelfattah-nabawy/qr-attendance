@@ -177,6 +177,15 @@ CREATE TABLE IF NOT EXISTS attendance_voids (
   void_reason TEXT,
   voided_by TEXT
 );
+CREATE TABLE IF NOT EXISTS help_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  role TEXT NOT NULL,
+  question TEXT NOT NULL,
+  matched_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_help_unanswered ON help_questions(matched_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS letters (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   seq INTEGER NOT NULL,
