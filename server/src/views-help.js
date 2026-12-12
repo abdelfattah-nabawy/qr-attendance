@@ -11,6 +11,7 @@ function helpPanel(role) {
   const label = HELP.ROLES[role] || 'مستخدم';
   const chips = HELP.chips(role, 6);
   return `
+<link rel="stylesheet" href="/help.css">
 <div class="help-wrap" data-help-role="${esc(role)}">
   <button type="button" class="help-fab" id="helpFab" aria-expanded="false" aria-controls="helpPanel">
     <span class="help-fab-ic">؟</span><span>مساعدة</span>
