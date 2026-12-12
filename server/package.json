@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/v7.js && node test/v8.js && node test/v9.js && node test/v10.js && node test/v11.js && node test/v12.js && node test/v13.js && node test/v14.js && node test/v15.js",
+    "test": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/v7.js && node test/v8.js && node test/v9.js && node test/v10.js && node test/v11.js && node test/v12.js && node test/v13.js && node test/v14.js && node test/v15.js && node test/pdf-letters.js",
     "test:affairs": "node test/affairs.js",
     "test:upgrade": "node test/upgrade.js",
     "test:all": "node test/roster-import.js && node test/e2e.js && node test/affairs.js && node test/v5.js && node test/v6.js && node test/upgrade.js",
