@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const config = require('./config');
+const Locks = require('./locks');
 const { db, DB_PATH, backend, columnsOf } = require('./db');
 const audit = require('./audit');
 const clock = require('./clock');
@@ -407,12 +408,17 @@ function isDue(now = new Date()) {
 /** بينفّذ النسخة لو مستحقة — بيستخدمه المؤقّت وفحص بدء التشغيل */
 function runIfDue(now = new Date()) {
   if (!isDue(now)) return null;
-  try {
-    return createBackup({ kind: 'auto', actor: { username: 'system', role: 'system' }, note: 'نسخة يومية' });
-  } catch (err) {
-    console.error('[نسخ احتياطي] فشل إنشاء النسخة اليومية: ' + err.message);
-    return null;
-  }
+  /* قفل في قاعدة البيانات: لو فيه أكتر من نسخة شغالة، واحدة بس بتعمل النسخة */
+  const lock = Locks.withLock(db, 'backup-daily', 1800, () => {
+    if (!isDue(new Date())) return null;
+    try {
+      return createBackup({ kind: 'auto', actor: { username: 'system', role: 'system' }, note: 'نسخة يومية' });
+    } catch (err) {
+      console.error('[نسخ احتياطي] فشل إنشاء النسخة اليومية: ' + err.message);
+      return null;
+    }
+  });
+  return lock.ran ? lock.result : null;
 }
 
 let timer = null;
