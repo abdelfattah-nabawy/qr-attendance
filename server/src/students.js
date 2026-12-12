@@ -368,14 +368,17 @@ async function setOwnPassword(student, current, next, confirm) {
 /** بيتحقق من كلمة مرور الطالب أو (لو لسه مفيش كلمة مرور) من الرقم القومي */
 async function checkSecret(student, secret) {
   const typed = String(secret || '');
-  if (student.password_hash) return verifyPasswordAsync(typed, student.password_hash);
   const cand = nidCanonical(typed);
   const digits = digitsOnly(cand);
   const stored = [student.national_id_hash, student.national_id_hash_alt].filter(Boolean).map((h) => Buffer.from(h));
-  return [cand, digits].filter(Boolean).some((c) => {
+  /* الرقم القومي بديل دائم لكلمة المرور — بيفضل شغال بعد ما الطالب يحط كلمة مرور */
+  const nidOk = [cand, digits].filter(Boolean).some((c) => {
     const given = Buffer.from(nidHash(c));
     return stored.some((exp) => exp.length === given.length && crypto.timingSafeEqual(exp, given));
   });
+  if (nidOk) return true;
+  if (student.password_hash) return verifyPasswordAsync(typed, student.password_hash);
+  return false;
 }
 
 async function login(academicRaw, nationalIdRaw) {
@@ -392,8 +395,13 @@ async function login(academicRaw, nationalIdRaw) {
     return { ok: false, reason: 'locked', minutesLeft };
   }
 
+  /* أول دخول (لسه مفيش كلمة مرور): الرقم الجامعي في خانة الرقم القومي = كلمة مرور مؤقتة.
+     أول ما تتحط كلمة مرور، الرقم الجامعي في الخانة التانية بيبطل يشتغل تمامًا. */
+  const secondDigits = digitsOnly(nationalIdRaw);
+  const viaAcademic = !student.password_hash && secondDigits === student.id;
+
   // كلمة المرور لو الطالب حطّها، وإلا الرقم القومي (أول دخول)
-  const match = await checkSecret(student, nationalIdRaw);
+  const match = viaAcademic || await checkSecret(student, nationalIdRaw);
 
   if (!match) {
     const failed = (student.failed_logins || 0) + 1;
@@ -401,7 +409,10 @@ async function login(academicRaw, nationalIdRaw) {
       ? new Date(Date.now() + config.login.lockMinutes * 60000).toISOString() : null;
     db.prepare('UPDATE students SET failed_logins = ?, locked_until = ? WHERE id = ?').run(lock ? 0 : failed, lock, student.id);
     audit.log(db, { username: student.id, role: 'student' }, 'student.login.failed', '');
-    return { ok: false, reason: lock ? 'locked' : 'credentials', minutesLeft: lock ? config.login.lockMinutes : 0 };
+    /* تلميح آخر ٤ أرقام من الرقم القومي المسجّل — بس لو جرّب رقمًا قوميًا كاملًا */
+    const triedNid = /^\d{14}$/.test(secondDigits);
+    const nidTail = (!lock && triedNid && student.national_id_tail) ? String(student.national_id_tail) : null;
+    return { ok: false, reason: lock ? 'locked' : 'credentials', minutesLeft: lock ? config.login.lockMinutes : 0, nidTail };
   }
 
   if (student.status === 'blocked') return { ok: false, reason: 'blocked' };
@@ -413,7 +424,12 @@ async function login(academicRaw, nationalIdRaw) {
   const mustChange = !student.password_hash || Number(student.must_change_password) === 1;
   db.prepare(`UPDATE students SET failed_logins = 0, locked_until = NULL, last_login_at = ?,
       must_change_password = ? WHERE id = ?`).run(nowIso(), mustChange ? 1 : 0, student.id);
-  audit.log(db, { username: student.id, role: 'student' }, 'student.login', mustChange ? 'first-login' : '');
+  /* نسجّل أول مرة اتفتح فيها الحساب وبأي خانة، عشان شئون الطلاب تعرف الحسابات اللي اتفتحت وإمتى */
+  if (!student.first_login_via) {
+    db.prepare('UPDATE students SET first_login_via = ?, first_login_at = ? WHERE id = ?')
+      .run(viaAcademic ? 'academic' : 'secret', nowIso(), student.id);
+  }
+  audit.log(db, { username: student.id, role: 'student' }, 'student.login', viaAcademic ? 'first-login-academic' : (mustChange ? 'first-login' : ''));
   return { ok: true, student: db.prepare('SELECT * FROM students WHERE id = ?').get(student.id) };
 }
 
