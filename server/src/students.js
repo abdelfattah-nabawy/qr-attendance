@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const { db } = require('./db');
 const audit = require('./audit');
-const { hashPassword, verifyPassword } = require('./auth');
+const { hashPassword, verifyPassword, verifyPasswordAsync } = require('./auth');
 
 const nowIso = () => new Date().toISOString();
 
@@ -346,14 +346,14 @@ function updateProfile(id, patch, actor) {
  * إنه يحطّ كلمة مرور بدل الرقم الجامعي. لو نسيها، شئون الطلاب بترجّعه للرقم الجامعي
  * والتغيير بيتطلب تاني.
  */
-function setOwnPassword(student, current, next, confirm) {
+async function setOwnPassword(student, current, next, confirm) {
   const fresh = db.prepare('SELECT * FROM students WHERE id = ?').get(String(student && student.id));
   if (!fresh) return { ok: false, error: 'الحساب غير موجود.' };
   const cur = String(current || '');
   /* أول دخول: «الحالية» ممكن تكون الرقم القومي (اللي دخل بيه) أو الرقم الجامعي */
   const okCurrent = fresh.password_hash
-    ? verifyPassword(cur, fresh.password_hash)
-    : (digitsOnly(cur) === digitsOnly(fresh.id) || cur === String(fresh.id) || checkSecret(fresh, cur));
+    ? await verifyPasswordAsync(cur, fresh.password_hash)
+    : (digitsOnly(cur) === digitsOnly(fresh.id) || cur === String(fresh.id) || await checkSecret(fresh, cur));
   if (!okCurrent) return { ok: false, error: 'كلمة المرور الحالية غير صحيحة.' };
   const pass = String(next || '');
   if (pass.length < 8) return { ok: false, error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' };
@@ -366,9 +366,9 @@ function setOwnPassword(student, current, next, confirm) {
 }
 
 /** بيتحقق من كلمة مرور الطالب أو (لو لسه مفيش كلمة مرور) من الرقم القومي */
-function checkSecret(student, secret) {
+async function checkSecret(student, secret) {
   const typed = String(secret || '');
-  if (student.password_hash) return verifyPassword(typed, student.password_hash);
+  if (student.password_hash) return verifyPasswordAsync(typed, student.password_hash);
   const cand = nidCanonical(typed);
   const digits = digitsOnly(cand);
   const stored = [student.national_id_hash, student.national_id_hash_alt].filter(Boolean).map((h) => Buffer.from(h));
@@ -378,7 +378,7 @@ function checkSecret(student, secret) {
   });
 }
 
-function login(academicRaw, nationalIdRaw) {
+async function login(academicRaw, nationalIdRaw) {
   const academic = digitsOnly(academicRaw);
   const typed = nidCanonical(nationalIdRaw);
   // الرقم القومي ممكن يكون ناقصًا أو بحروف (زي P08544745) — بنقارن نفس القيمة المحفوظة
@@ -393,7 +393,7 @@ function login(academicRaw, nationalIdRaw) {
   }
 
   // كلمة المرور لو الطالب حطّها، وإلا الرقم القومي (أول دخول)
-  const match = checkSecret(student, nationalIdRaw);
+  const match = await checkSecret(student, nationalIdRaw);
 
   if (!match) {
     const failed = (student.failed_logins || 0) + 1;
@@ -408,9 +408,9 @@ function login(academicRaw, nationalIdRaw) {
   if (student.status !== 'active') return { ok: false, reason: student.status };
 
   /* لسه مفيش كلمة مرور خاصة → نطلبها قبل أي حاجة تانية */
-  const mustChange = !student.password_hash
-    || Number(student.must_change_password) === 1
-    || (student.password_hash ? verifyPassword(String(student.id), student.password_hash) : false);
+  /* التحقق إن كلمة المرور نفس الرقم الجامعي كان بيعمل scrypt تاني في كل دخول — اتشال،
+     لأن setOwnPassword بيرفض أصلًا كلمة مرور تساوي الرقم الجامعي. */
+  const mustChange = !student.password_hash || Number(student.must_change_password) === 1;
   db.prepare(`UPDATE students SET failed_logins = 0, locked_until = NULL, last_login_at = ?,
       must_change_password = ? WHERE id = ?`).run(nowIso(), mustChange ? 1 : 0, student.id);
   audit.log(db, { username: student.id, role: 'student' }, 'student.login', mustChange ? 'first-login' : '');
