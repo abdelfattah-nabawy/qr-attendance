@@ -38,6 +38,15 @@ function submit({ studentId, sessionId, reason, imageBase64, imageMime }) {
   const comma = b64.indexOf(',');
   if (comma >= 0 && /^data:/i.test(b64)) b64 = b64.slice(comma + 1);
   if (!MIMES.includes(mime)) return { ok: false, error: 'الصورة لازم تكون JPG أو PNG أو WEBP أو GIF.' };
+  /* نتأكد إن البايتات نفسها صورة من النوع المكتوب، مش مجرد اسم MIME من العميل */
+  const head = Buffer.from(b64.slice(0, 24), 'base64');
+  const magicOk = (
+    (mime === 'image/jpeg' && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff)
+    || (mime === 'image/png' && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47)
+    || (mime === 'image/gif' && head.slice(0, 4).toString('latin1') === 'GIF8')
+    || (mime === 'image/webp' && head.slice(0, 4).toString('latin1') === 'RIFF' && head.slice(8, 12).toString('latin1') === 'WEBP')
+  );
+  if (!magicOk) return { ok: false, error: 'الملف مش صورة صحيحة من النوع اللي اخترته.' };
   const bytes = Math.floor((b64.length * 3) / 4);
   if (bytes > MAX_IMAGE_BYTES) return { ok: false, error: 'الصورة كبيرة — أقصى حجم ٣ ميجا.' };
 
