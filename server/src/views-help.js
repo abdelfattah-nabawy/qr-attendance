@@ -19,7 +19,7 @@ function helpPanel(role) {
   <section class="help-panel" id="helpPanel" hidden aria-label="مساعدة">
     <header class="help-head">
       <b>مساعدة</b><span class="help-role">${esc(label)}</span>
-      <button type="button" class="help-x" id="helpClose" aria-label="إغلاق">×</button>
+      <button type="button" class="help-x" id="helpClose" aria-label="إغلاق" title="إغلاق">✕</button>
     </header>
     <div class="help-log" id="helpLog">
       <div class="help-msg bot">أهلًا 👋 أنا مساعد «حضور». اختار سؤال من اللي تحت أو اكتب سؤالك، وأنا أقولك الخطوات وأوديك على الصفحة.</div>
@@ -44,10 +44,32 @@ function helpPanel(role) {
   var chips = document.getElementById('helpChips');
   if (!fab || !panel) return;
 
-  function open() { panel.hidden = false; fab.setAttribute('aria-expanded', 'true'); input.focus(); }
-  function shut() { panel.hidden = true; fab.setAttribute('aria-expanded', 'false'); }
-  fab.addEventListener('click', function () { panel.hidden ? open() : shut(); });
-  close.addEventListener('click', shut);
+  /* الفتح والقفل بيتغيّروا بالـ attribute والـ class مع بعض:
+     الـ CSS بتاع اللوحة display:flex، فلولا قاعدة .help-panel[hidden]{display:none}
+     كانت اللوحة تفضل ظاهرة بعد القفل. */
+  function open() {
+    panel.hidden = false;
+    panel.classList.add('on');
+    fab.setAttribute('aria-expanded', 'true');
+    try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+  }
+  function shut() {
+    panel.hidden = true;
+    panel.classList.remove('on');
+    fab.setAttribute('aria-expanded', 'false');
+    fab.focus();
+  }
+  window.__helpPanel = { open: open, shut: shut };
+  fab.addEventListener('click', function (ev) { ev.preventDefault(); panel.hidden ? open() : shut(); });
+  /* الإغلاق: زرار ✕ (وبنتّه لو الضغط وقع على الأيقونة جوه الزرار)، وEsc، وضغطة برّه اللوحة */
+  close.addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); shut(); });
+  panel.addEventListener('click', function (ev) { if (ev.target === close || close.contains(ev.target)) { ev.preventDefault(); shut(); } });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !panel.hidden) shut(); });
+  document.addEventListener('click', function (ev) {
+    if (panel.hidden) return;
+    if (panel.contains(ev.target) || fab.contains(ev.target)) return;
+    shut();
+  });
 
   function bubble(text, who) {
     var d = document.createElement('div');
