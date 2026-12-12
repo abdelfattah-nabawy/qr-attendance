@@ -37,6 +37,7 @@ const usersTable = (name) => `CREATE TABLE IF NOT EXISTS ${name} (
   last_login_at TEXT,
   password_changed_at TEXT,
   created_by TEXT,
+  token_version INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (username, role)
 )`;
@@ -527,7 +528,8 @@ function upgradeUsersTable() {
     ['email', 'TEXT'],
     ['last_login_at', 'TEXT'],
     ['password_changed_at', 'TEXT'],
-    ['created_by', 'TEXT']
+    ['created_by', 'TEXT'],
+    ['token_version', 'INTEGER NOT NULL DEFAULT 0']
   ].forEach(([col, def]) => addColumn('users', col, def));
 
   /* lectures: المادة بقت مسندة لعضو هيئة تدريس */
