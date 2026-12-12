@@ -26,6 +26,8 @@ const T = require('./src/tokens');
 const V = require('./src/views');
 const VS = require('./src/views-session');
 const VStu = require('./src/views-student');
+const VHelp = require('./src/views-help');
+const HELP = require('./src/help');
 const VAdmin = require('./src/views-admin');
 const VStaff = require('./src/views-staff');
 const VAff = require('./src/views-affairs');
@@ -947,6 +949,27 @@ app.get('/affairs/export.csv', studentAdmin, (req, res) => {
    المدير: الحسابات، سجل التدقيق، الحسابات التجريبية
    ======================================================================= */
 const adminOnly = requireRole('admin');
+
+/* ---------- مساعد المساعدة (محلي بالكامل: قاعدة معرفة + مطابقة، بدون أي شبكة) ---------- */
+app.post('/help/ask', (req, res) => {
+  const role = req.user ? req.user.role : (req.student ? 'student' : null);
+  if (!role) return res.status(401).json({ ok: false, text: 'سجّل الدخول الأول.' });
+  const q = String((req.body && req.body.q) || '').slice(0, 300);
+  const out = HELP.answer(role, q);
+  try {
+    if (!out.ok) HELP.record(db, role, q, null);
+  } catch (e) { console.error('help log failed', e && e.message); }
+  res.json(out);
+});
+
+app.get('/admin/help', adminOnly, (req, res) => {
+  res.send(V.layout({
+    title: 'أسئلة المساعدة',
+    user: req.user,
+    active: 'admin',
+    body: VHelp.helpAdminPage({ rows: HELP.unanswered(db, 200) })
+  }));
+});
 const asArray = (v) => [].concat(v == null ? [] : v).flatMap((x) => String(x).split(',')).map((x) => x.trim()).filter(Boolean);
 
 function demoView() {
