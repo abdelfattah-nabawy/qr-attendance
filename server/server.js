@@ -445,7 +445,7 @@ app.get('/student/login', (req, res) => {
   }));
 });
 
-app.post('/student/login', (req, res) => {
+app.post('/student/login', async (req, res) => {
   const ip = clientIp(req);
   const academic = String(req.body.academic_number || '').replace(/\D/g, '');
   const next = safeNext(req.body.next, '');
@@ -460,7 +460,13 @@ app.post('/student/login', (req, res) => {
   }
   rl.hit('student-acct:' + academic, config.login.perAccountMax * 2, config.login.perIpWindowMs);
 
-  const result = S.login(academic, req.body.national_id);
+  let result;
+  try {
+    result = await S.login(academic, req.body.national_id);
+  } catch (e) {
+    console.error('student login failed', e && e.message);
+    return res.status(500).send(VStu.studentLoginPage({ next, academic, error: 'تعذّر تسجيل الدخول، جرّب تاني.' }));
+  }
   if (!result.ok) {
     const messages = {
       format: 'الرقم الجامعي أو الرقم القومي غير مكتمل. الرقم القومي ١٤ رقمًا.',
@@ -2525,8 +2531,14 @@ app.get('/me/password', requireStudent, (req, res) => {
   }));
 });
 
-app.post('/me/password', requireStudent, (req, res) => {
-  const out = S.setOwnPassword(req.student, req.body.current, req.body.next, req.body.confirm);
+app.post('/me/password', requireStudent, async (req, res) => {
+  let out;
+  try {
+    out = await S.setOwnPassword(req.student, req.body.current, req.body.next, req.body.confirm);
+  } catch (e) {
+    console.error('student password change failed', e && e.message);
+    return res.redirect('/me/password?e=' + encodeURIComponent('تعذّر حفظ كلمة المرور، جرّب تاني.'));
+  }
   if (!out.ok) return res.redirect('/me/password?e=' + encodeURIComponent(out.error));
   res.redirect('/me/password?saved=1');
 });
