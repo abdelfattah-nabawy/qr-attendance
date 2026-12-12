@@ -70,7 +70,9 @@ Object.keys(HELP.ROLES).forEach((role) => {
 
 /* فتح وقفل اللوحة لكل دور: الزرار موجود، والربط بيتم بعد الرسم، والـ CSS بيخفيها فعليًا */
 const helpCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'help.css'), 'utf8');
-ok(/\.help-panel\[hidden\]\s*\{[^}]*display\s*:\s*none/.test(helpCss), 'CSS بيخفي اللوحة لما تكون مخفية (مش بس display:flex)');
+/* القاعدة لازم تكون موجودة في اللوحة نفسها (inline) أو في ملف الستايل — الأهم إنها تتنزّل مع الصفحة */
+const hiddenRule = /\.help-panel\[hidden\]\s*\{[^}]*display\s*:\s*none/;
+ok(hiddenRule.test(helpCss) || hiddenRule.test(VHelp.helpPanel('admin')), 'CSS بيخفي اللوحة لما تكون مخفية (مش بس display:flex)');
 Object.keys(HELP.ROLES).forEach((role) => {
   const html = VHelp.helpPanel(role);
   const closeAt = html.indexOf('id="helpClose"');
