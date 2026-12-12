@@ -66,11 +66,12 @@ function readSigned(token) {
 }
 
 /* توافق مع الاستخدام القديم */
-const makeToken = (user) => makeSigned({ uid: user.id }, STAFF_MAX_AGE);
+const makeToken = (user) => makeSigned({ uid: user.id, v: Number(user.token_version || 0) }, STAFF_MAX_AGE);
 const readToken = (token) => {
   const data = readSigned(token);
   return data && data.uid ? data : null;
 };
+
 
 function parseCookies(req) {
   const out = {};
@@ -117,7 +118,7 @@ function clearStudentSession(res) {
 
 /** يربط req.user (موظف) و req.student (طالب) بالكوكيز الحالية إن وُجدت */
 function attachUser(db) {
-  const staffStmt = db.prepare('SELECT id, username, name, role, active, must_change_password, is_demo, email, department, dept_level FROM users WHERE id = ?');
+  const staffStmt = db.prepare('SELECT id, username, name, role, active, must_change_password, is_demo, email, department, dept_level, token_version FROM users WHERE id = ?');
   const studentStmt = db.prepare('SELECT * FROM students WHERE id = ?');
   return (req, res, next) => {
     const cookies = parseCookies(req);
@@ -128,8 +129,8 @@ function attachUser(db) {
     const staffData = staffToken ? readToken(staffToken) : null;
     if (staffData) {
       const user = staffStmt.get(staffData.uid);
-      // الحساب الموقوف بيفقد جلسته فورًا
-      if (user && user.active) req.user = user;
+      // الحساب الموقوف بيفقد جلسته فورًا، وكمان أي جلسة اتفتحت قبل تغيير/إعادة تعيين كلمة المرور
+      if (user && user.active && Number(staffData.v || 0) === Number(user.token_version || 0)) req.user = user;
     }
 
     const studentToken = cookies[STUDENT_COOKIE];
