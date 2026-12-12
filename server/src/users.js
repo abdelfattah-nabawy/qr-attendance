@@ -11,7 +11,7 @@
  */
 const crypto = require('crypto');
 const { db } = require('./db');
-const { hashPassword, verifyPassword } = require('./auth');
+const { hashPassword, verifyPassword, verifyPasswordAsync } = require('./auth');
 const audit = require('./audit');
 
 const ROLES = ['admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean', 'faculty', 'dept_coordinator'];
@@ -120,7 +120,8 @@ function resetPassword(id, actor) {
   const user = byId(id);
   if (!user) return { ok: false, error: 'الحساب غير موجود.' };
   const pass = tempPassword();
-  db.prepare('UPDATE users SET password = ?, must_change_password = 1 WHERE id = ?').run(hashPassword(pass), user.id);
+  /* token_version + ١: كل جلسات الحساب القديمة بتبطل في نفس اللحظة */
+  db.prepare('UPDATE users SET password = ?, must_change_password = 1, token_version = COALESCE(token_version,0) + 1 WHERE id = ?').run(hashPassword(pass), user.id);
   audit.log(db, actor, 'staff.password.reset', `${user.role}:${user.username}`);
   return { ok: true, user, password: pass };
 }
@@ -134,7 +135,7 @@ function changeOwnPassword(user, current, next, confirm) {
   if (confirm !== undefined && pass !== String(confirm || '')) return { ok: false, error: 'كلمة المرور وتأكيدها مش متطابقين.' };
   if (pass === String(current || '')) return { ok: false, error: 'كلمة المرور الجديدة لازم تكون مختلفة عن الحالية.' };
   if (pass.toLowerCase() === String(fresh.username).toLowerCase()) return { ok: false, error: 'كلمة المرور مش ممكن تكون نفس اسم المستخدم.' };
-  db.prepare('UPDATE users SET password = ?, must_change_password = 0, password_changed_at = ? WHERE id = ?')
+  db.prepare('UPDATE users SET password = ?, must_change_password = 0, password_changed_at = ?, token_version = COALESCE(token_version,0) + 1 WHERE id = ?')
     .run(hashPassword(pass), new Date().toISOString(), fresh.id);
   audit.log(db, fresh, 'staff.password.change', `${fresh.role}:${fresh.username}`);
   return { ok: true };
@@ -161,10 +162,17 @@ function deleteStaff(id, actor) {
 }
 
 /** يتحقق من كلمة المرور ويرجّع صف الموظف لو صحّت */
-function authenticate(username, password, role) {
+/* هاش وهمي بنتحقق منه لما الاسم مش موجود، عشان زمن الرد يبقى زي الحالة اللي الاسم فيها موجود
+   (مفيش مؤشر بالاسم موجود ولا لأ من فرق التوقيت). */
+const DUMMY_HASH = hashPassword('dummy-' + Math.random().toString(36).slice(2) + '-no-account');
+
+async function authenticate(username, password, role) {
   const user = findByLogin(username, role);
-  if (!user) return { ok: false };
-  if (!verifyPassword(String(password || ''), user.password)) return { ok: false, user };
+  if (!user) {
+    await verifyPasswordAsync(String(password || ''), DUMMY_HASH);
+    return { ok: false };
+  }
+  if (!(await verifyPasswordAsync(String(password || ''), user.password))) return { ok: false, user };
   return { ok: true, user };
 }
 
