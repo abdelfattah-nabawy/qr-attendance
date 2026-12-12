@@ -28,6 +28,7 @@ const VS = require('./src/views-session');
 const VStu = require('./src/views-student');
 const VHelp = require('./src/views-help');
 const HELP = require('./src/help');
+const Locks = require('./src/locks');
 const VAdmin = require('./src/views-admin');
 const VStaff = require('./src/views-staff');
 const VAff = require('./src/views-affairs');
@@ -234,14 +235,10 @@ app.use((req, res, next) => {
   return res.redirect('/password');
 });
 
-/* حد بسيط لمعدل الطلبات على واجهات الـ API */
-const hits = new Map();
+/* حد معدل الطلبات على واجهات الـ API — في قاعدة البيانات عشان يبقى واحد لكل النسخ */
 app.use('/api/', (req, res, next) => {
-  const key = clientIp(req);
-  const bucket = hits.get(key) || { n: 0, t: Date.now() };
-  if (Date.now() - bucket.t > 60000) { bucket.n = 0; bucket.t = Date.now(); }
-  bucket.n += 1; hits.set(key, bucket);
-  if (bucket.n > 240) return res.status(429).json({ error: 'طلبات كثيرة جدًا، حاول بعد دقيقة.' });
+  const gate = rl.hit('api:' + clientIp(req), 240, 60000);
+  if (!gate.ok) return res.status(429).json({ error: 'طلبات كثيرة جدًا، حاول بعد دقيقة.' });
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
@@ -2058,6 +2055,19 @@ app.get('/favicon.ico', (req, res) => res.status(204).end());
 /** فحص صحة بسيط على النت: مفيش أي تفاصيل عن القاعدة أو الأرقام */
 app.get('/healthz', (req, res) => {
   res.json({ ok: true });
+});
+
+/** جاهزية النشر على أكتر من نسخة: معرّف النسخة + الأقفال المشتركة (بدون أي بيانات حساسة) */
+app.get('/healthz/ready', (req, res) => {
+  let locks = [];
+  try { locks = Locks.status(db); } catch (e) { locks = []; }
+  res.json({
+    ok: true,
+    instance: Locks.INSTANCE_ID,
+    backend: db.kind || 'sqlite',
+    scheduler: locks.map((l) => ({ name: l.name, held: l.held, mine: l.mine })),
+    now: new Date().toISOString()
+  });
 });
 
 /** تفاصيل التشخيص: للمدير بعد الدخول، أو في التطوير/الاختبار بس */
