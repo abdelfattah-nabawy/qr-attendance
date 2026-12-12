@@ -68,6 +68,21 @@ Object.keys(HELP.ROLES).forEach((role) => {
   ok(html.includes('/help/ask'), `اللوحة عندها مسار السؤال لدور ${role}`);
 });
 
+/* فتح وقفل اللوحة لكل دور: الزرار موجود، والربط بيتم بعد الرسم، والـ CSS بيخفيها فعليًا */
+const helpCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'help.css'), 'utf8');
+ok(/\.help-panel\[hidden\]\s*\{[^}]*display\s*:\s*none/.test(helpCss), 'CSS بيخفي اللوحة لما تكون مخفية (مش بس display:flex)');
+Object.keys(HELP.ROLES).forEach((role) => {
+  const html = VHelp.helpPanel(role);
+  const closeAt = html.indexOf('id="helpClose"');
+  const scriptAt = html.indexOf('<script>');
+  ok(closeAt > 0, `${HELP.ROLES[role]}: زرار الإغلاق ✕ موجود`);
+  ok(scriptAt > closeAt, `${HELP.ROLES[role]}: السكربت بعد العناصر (الربط بيشتغل)`);
+  ok(html.includes("close.addEventListener('click'"), `${HELP.ROLES[role]}: معالج الضغط مربوط على ✕`);
+  ok(html.includes('panel.hidden = true'), `${HELP.ROLES[role]}: القفل بيخفي اللوحة`);
+  ok(html.includes("ev.key === 'Escape'"), `${HELP.ROLES[role]}: Esc بيقفل اللوحة`);
+  ok(html.includes('panel.contains(ev.target)'), `${HELP.ROLES[role]}: ضغطة برّه اللوحة بتقفلها`);
+});
+
 /* صفحة المدير */
 const admin = VHelp.helpAdminPage({ rows });
 ok(admin.includes('سؤال غريب مش موجود'), 'صفحة المدير بتعرض الأسئلة بلا إجابة');
