@@ -112,7 +112,7 @@ function screenPage({ session, lecture }) {
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>شاشة العرض · ${esc(session.title)}</title>
-<link rel="stylesheet" href="/app.css"></head>
+<link rel="stylesheet" href="${require('./views').asset('/app.css')}"></head>
 <body class="screen-body">
 <div class="screen-wrap" id="screen" data-session="${session.id}" data-status="${session.status}">
   <header class="screen-head">
@@ -149,7 +149,7 @@ function checkinPage({ token, student }) {
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1b2b">
-<title>تسجيل الحضور · حضور</title><link rel="stylesheet" href="/app.css"></head>
+<title>تسجيل الحضور · حضور</title><link rel="stylesheet" href="${require('./views').asset('/app.css')}"></head>
 <body class="checkin-body" data-token="${esc(token)}" data-student="${student ? esc(student.name) : ''}" data-sid="${student ? esc(student.id) : ''}">
 <div class="stu-wrap">
   <div class="stu-top"><div class="brand"><span class="brand-mark" style="width:34px;height:34px;border-radius:10px">${icon('qr')}</span>
