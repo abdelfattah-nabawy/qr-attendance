@@ -16,6 +16,7 @@ const path = require('path');
 const { PDFDocument, rgb } = require('pdf-lib');
 const fontkit = require('fontkit');
 const config = require('./config');
+const EMBEDDED = require('./letter-assets');
 
 const A4 = [595.28, 841.89];
 const MARGIN = 42;
@@ -29,6 +30,46 @@ const ACCENT = rgb(0.05, 0.42, 0.38);
 const WARN = rgb(0.72, 0.24, 0.13);
 
 const FONT_DIR = path.join(__dirname, '..', 'assets', 'fonts');
+/* شعارات الخطابات الرسمية: جامعة المنوفية على اليمين، كلية التمريض على الشمال.
+   الملفات دي بتتغيّر من غير كود — لو ملف مش موجود، الهيدر بيترسم من غيره. */
+const LOGO_DIR = path.join(__dirname, '..', 'public', 'letters');
+/* بندوّر على PNG أو JPG — الشعارات الحقيقية وصلت JPG على أبيض */
+const LOGO_FILES = {
+  university: ['university.jpg', 'university.png'],
+  college: ['college.jpg', 'college.png']
+};
+/** أبعاد صورة JPEG من الهيدر مباشرة (pdf-lib ما بيديش width/height لصور JPG) */
+function jpegSize(bytes) {
+  let i = 2;
+  while (i < bytes.length - 9) {
+    if (bytes[i] !== 0xff) { i += 1; continue; }
+    const marker = bytes[i + 1];
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isSof) {
+      return { height: (bytes[i + 5] << 8) | bytes[i + 6], width: (bytes[i + 7] << 8) | bytes[i + 8] };
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+const logoCache = new Map();
+function logoBytes(which) {
+  if (logoCache.has(which)) return logoCache.get(which);
+  const names = LOGO_FILES[which] || [];
+  let bytes = null;
+  for (const name of names) {
+    try {
+      const full = path.join(LOGO_DIR, name);
+      if (fs.existsSync(full)) { bytes = fs.readFileSync(full); break; }
+    } catch (e) { /* جرّب اللي بعده */ }
+  }
+  /* ملف مش موجود → النسخة المضمّنة (نفس الشعار) بدل ما الهيدر يطلع من غير شعار */
+  if (!bytes && EMBEDDED[which]) bytes = Buffer.from(EMBEDDED[which], 'base64');
+  logoCache.set(which, bytes);
+  return bytes;
+}
 let fontBytes = null;
 function fontFiles() {
   if (!fontBytes) {
@@ -36,6 +77,12 @@ function fontFiles() {
       regular: fs.readFileSync(path.join(FONT_DIR, 'Amiri-Regular.ttf')),
       bold: fs.readFileSync(path.join(FONT_DIR, 'Amiri-Bold.ttf'))
     };
+    /* خط العناوين: Cairo Bold (sans عربي تقيل) — لو الملف مش موجود بنرجع لـ Amiri Bold */
+    try {
+      const heading = path.join(FONT_DIR, 'Cairo-Bold.ttf');
+      if (fs.existsSync(heading)) fontBytes.heading = fs.readFileSync(heading);
+      else if (EMBEDDED.headingFont) fontBytes.heading = Buffer.from(EMBEDDED.headingFont, 'base64');
+    } catch (e) { /* اختياري */ }
   }
   return fontBytes;
 }
@@ -117,15 +164,50 @@ class Sheet {
     this.header(continuation);
   }
 
+  /** شعار داخل مربع ٥٤×٥٤ — بيرجع false لو الملف مش موجود (ساعتها بنرسم من غيره) */
+  drawLogo(which, x, top) {
+    const img = this.fonts.logos && this.fonts.logos[which];
+    if (!img) return false;
+    try {
+      const size = (img.width && img.height) ? { width: img.width, height: img.height } : jpegSize(logoBytes(which) || []);
+      if (!size || !size.width || !size.height) return false;
+      const max = 54;
+      const scale = Math.min(max / size.width, max / size.height);
+      const w = size.width * scale;
+      const h = size.height * scale;
+      this.page.drawImage(img, { x: x + (max - w) / 2, y: top - max + (max - h) / 2, width: w, height: h });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   header(continuation) {
     const { bold, regular } = this.fonts;
+    const heading = this.fonts.heading || bold;
     const p = this.page;
     if (this.pageNo === 1) {
-      drawText(p, bold, this.meta.org || 'كلية التمريض', { x: MARGIN, y: this.y - 18, width: CONTENT_W, size: 16 });
-      drawText(p, regular, this.meta.subtitle || 'نظام حضور المحاضرات', { x: MARGIN, y: this.y - 34, width: CONTENT_W, size: 9, color: MUTED });
-      this.y -= 44;
+      const top = this.y;
+      const box = 54;
+      const hasRight = this.drawLogo('university', A4[0] - MARGIN - box, top);
+      const hasLeft = this.drawLogo('college', MARGIN, top);
+      const inset = (hasRight || hasLeft) ? box + 12 : 0;
+      const cx = MARGIN + inset;
+      const cw = CONTENT_W - inset * 2;
+      /* في الخطابات الرسمية: الجامعة فوق، الكلية تحتها، وبعدهم الوحدة (شئون الطلاب) */
+      const org = this.meta.org || 'كلية التمريض';
+      const college = this.meta.college || null;
+      const unit = this.meta.unit || null;
+      let cy = top - 16;
+      drawText(p, heading, org, { x: cx, y: cy, width: cw, size: 13, align: 'center' });
+      if (college) { cy -= 17; drawText(p, heading, college, { x: cx, y: cy, width: cw, size: 11.5, align: 'center' }); }
+      if (unit) { cy -= 15; drawText(p, regular, unit, { x: cx, y: cy, width: cw, size: 10, align: 'center', color: MUTED }); }
+      cy -= 15;
+      drawText(p, regular, this.meta.subtitle || 'نظام حضور المحاضرات', { x: cx, y: cy, width: cw, size: 8.5, color: MUTED, align: 'center' });
+      this.y = Math.min(top - box, cy) - 12;
       p.drawLine({ start: { x: MARGIN, y: this.y }, end: { x: A4[0] - MARGIN, y: this.y }, thickness: 1.2, color: ACCENT });
-      this.y -= 26;
+      p.drawLine({ start: { x: MARGIN, y: this.y - 2.4 }, end: { x: A4[0] - MARGIN, y: this.y - 2.4 }, thickness: 0.5, color: LINE });
+      this.y -= 24;
     } else {
       drawText(p, regular, `${this.meta.org || 'كلية التمريض'} — ${this.meta.title || ''} (تابع)`, {
         x: MARGIN, y: this.y - 12, width: CONTENT_W, size: 9, color: MUTED
@@ -137,7 +219,7 @@ class Sheet {
   }
 
   title(text, sub) {
-    drawText(this.page, this.fonts.bold, text, { x: MARGIN, y: this.y - 22, width: CONTENT_W, size: 19, align: 'center' });
+    drawText(this.page, this.fonts.heading || this.fonts.bold, text, { x: MARGIN, y: this.y - 22, width: CONTENT_W, size: 18, align: 'center' });
     this.y -= 28;
     if (sub) {
       drawText(this.page, this.fonts.regular, sub, { x: MARGIN, y: this.y - 14, width: CONTENT_W, size: 10, align: 'center', color: MUTED });
@@ -161,6 +243,30 @@ class Sheet {
       this.y -= rowH + 10;
     }
     this.y -= 26;
+  }
+
+  /** جدول بيانات مرسوم بإطار: خانة العنوان مظللة وخانة القيمة بيضاء (بيانات الطالب في الخطاب) */
+  dataTable(items, cols = 2) {
+    const gap = 8;
+    const colW = (CONTENT_W - gap * (cols - 1)) / cols;
+    const rowH = 30;
+    for (let i = 0; i < items.length; i += cols) {
+      const row = items.slice(i, i + cols);
+      if (this.y - rowH < MARGIN + 40) this.addPage(true);
+      row.forEach(([label, value], j) => {
+        const x = A4[0] - MARGIN - colW - j * (colW + gap);
+        this.page.drawRectangle({ x, y: this.y - rowH, width: colW, height: rowH, borderColor: LINE, borderWidth: 0.7 });
+        this.page.drawRectangle({
+          x: x + colW - 78, y: this.y - rowH, width: 78, height: rowH, color: HEAD_BG, borderColor: LINE, borderWidth: 0.7
+        });
+        drawText(this.page, this.fonts.regular, label, { x: x + colW - 82, y: this.y - rowH + 11, width: 74, size: 8.5, color: MUTED });
+        drawText(this.page, this.fonts.bold, value == null || value === '' ? '—' : String(value), {
+          x: x + 6, y: this.y - rowH + 10, width: colW - 92, size: 10.5
+        });
+      });
+      this.y -= rowH + gap;
+    }
+    this.y -= 14;
   }
 
   stats(cells) {
@@ -247,12 +353,19 @@ class Sheet {
 
   footer() {
     const pages = this.doc.getPages();
+    const no = this.meta.letterNo;
+    const date = this.meta.date;
     pages.forEach((p, i) => {
+      if (no || date) {
+        const line = [no ? `رقم الخطاب: ${no}` : null, date ? `التاريخ: ${date}` : null].filter(Boolean).join('  ·  ');
+        p.drawLine({ start: { x: MARGIN, y: MARGIN + 4 }, end: { x: A4[0] - MARGIN, y: MARGIN + 4 }, thickness: 0.5, color: LINE });
+        drawText(p, this.fonts.regular, line, { x: MARGIN, y: MARGIN - 8, width: CONTENT_W, size: 8.5, color: MUTED, align: 'center' });
+      }
       drawText(p, this.fonts.regular, `صفحة ${i + 1} من ${pages.length}`, {
-        x: MARGIN, y: MARGIN - 18, width: CONTENT_W / 2, size: 8, color: MUTED, align: 'left'
+        x: MARGIN, y: MARGIN - 26, width: CONTENT_W / 2, size: 8, color: MUTED, align: 'left'
       });
       drawText(p, this.fonts.regular, `حضور — طُبع في ${fmtStamp()}`, {
-        x: MARGIN + CONTENT_W / 2, y: MARGIN - 18, width: CONTENT_W / 2, size: 8, color: MUTED, align: 'right'
+        x: MARGIN + CONTENT_W / 2, y: MARGIN - 26, width: CONTENT_W / 2, size: 8, color: MUTED, align: 'right'
       });
     });
   }
@@ -266,6 +379,19 @@ async function makeDoc(title) {
     regular: await doc.embedFont(files.regular, { subset: true }),
     bold: await doc.embedFont(files.bold, { subset: true })
   };
+  fonts.heading = files.heading ? await doc.embedFont(files.heading, { subset: true }) : fonts.bold;
+  /* الشعارات بتتضمّن مرة واحدة لكل مستند — embedPng/embedJpg بترجّع Promise،
+     فبنستناها هنا بدل ما نستناها جوه الرسم. */
+  const logos = {};
+  for (const which of Object.keys(LOGO_FILES)) {
+    const bytes = logoBytes(which);
+    if (!bytes) { logos[which] = null; continue; }
+    try {
+      const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
+      logos[which] = isJpg ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
+    } catch (e) { logos[which] = null; }
+  }
+  fonts.logos = logos;
   doc.setTitle(title);
   doc.setCreator('حضور — نظام حضور المحاضرات');
   doc.setProducer('حضور');
@@ -446,7 +572,9 @@ const STATUS_REASON = {
 async function deprivedSheet({ lecture, report, owner, kind = null }) {
   const { doc, fonts } = await makeDoc('كشف المحرومين');
   const sheet = new Sheet(doc, fonts, {
-    org: 'كلية التمريض', subtitle: 'حضور — نظام تسجيل حضور المحاضرات', title: 'كشف المحرومين'
+    org: 'جامعة المنوفية', college: 'كلية التمريض', unit: 'شئون الطلاب',
+    subtitle: 'حضور — نظام تسجيل حضور المحاضرات', title: 'كشف المحرومين',
+    date: fmtDate(new Date().toISOString())
   });
   sheet.title('كشف المحرومين والإنذارات', `${lecture.code} — ${lecture.name}`);
 
@@ -504,16 +632,17 @@ async function deprivedSheet({ lecture, report, owner, kind = null }) {
    ======================================================================= */
 async function warningLetter({ student, letterNo, kind = 'warn', note = null, guardian = null, details = null }) {
   const { doc, fonts } = await makeDoc('خطاب إنذار');
+  const today = fmtDate(new Date().toISOString());
   const sheet = new Sheet(doc, fonts, {
-    org: 'كلية التمريض', subtitle: 'شئون الطلاب', title: 'خطاب إنذار'
+    org: 'جامعة المنوفية', college: 'كلية التمريض', unit: 'شئون الطلاب',
+    subtitle: 'إدارة شئون الطلاب — نظام حضور المحاضرات', title: 'خطاب إنذار',
+    letterNo: String(letterNo), date: today
   });
 
   const title = kind === 'deprive' ? 'خطاب حرمان من دخول الامتحان' : 'خطاب إنذار بالغياب';
-  sheet.title(title, `رقم ${letterNo}`);
+  sheet.title(title);
 
   const headFields = [
-    ['التاريخ', fmtDate(new Date().toISOString())],
-    ['رقم الخطاب', String(letterNo)],
     ['اسم الطالب', student.name],
     ['رقم الجلوس', student.id],
     ['الفرقة', student.group_name || (student.level ? String(student.level) : '—')],
@@ -524,7 +653,7 @@ async function warningLetter({ student, letterNo, kind = 'warn', note = null, gu
     headFields.push(['الغياب', details.absences == null ? '—' : `${details.absences} من ${details.counted}`]);
     headFields.push(['نسبة الغياب', details.pct == null ? '—' : `${details.pct}%`]);
   }
-  sheet.fields(headFields, 2);
+  sheet.dataTable(headFields, 2);
 
   const body = kind === 'deprive'
     ? [
