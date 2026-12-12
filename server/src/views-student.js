@@ -154,6 +154,7 @@ function studentShell({ title, student, body, unread = 0 }) {
     <a href="/">الصفحة الرئيسية</a>
   </div>
 </div>
+${require('./views-help').helpPanel('student')}
 </body></html>`;
 }
 
