@@ -53,6 +53,9 @@ const VC = require('./src/views-courses');
 const adminInfo = bootstrapAdmin();
 const demoInfo = D.seedDemoAccounts();
 
+/* أرقام عربية-هندية للرسائل */
+const arDigits = (v) => String(v).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+
 const app = express();
 const PORT = config.port;
 
@@ -475,8 +478,13 @@ app.post('/student/login', async (req, res) => {
       unverified: 'الحساب بانتظار تأكيد البريد الإلكتروني.',
       pending: 'الحساب بانتظار موافقة الإدارة.'
     };
+    /* لو الرقم الجامعي موجود والرقم القومي مش مطابق: نقول آخر ٤ أرقام المسجّلة في كشف الكلية */
+    let msg = messages[result.reason] || 'تعذّر تسجيل الدخول.';
+    if (result.reason === 'credentials' && result.nidTail) {
+      msg = 'الرقم القومي المسجل في كشف الكلية ينتهي بـ ' + arDigits(result.nidTail) + '، لو مش بتاعك راجع شئون الطلاب';
+    }
     return res.status(result.reason === 'locked' ? 429 : 401).send(VStu.studentLoginPage({
-      next, academic, error: messages[result.reason] || 'تعذّر تسجيل الدخول.'
+      next, academic, error: msg
     }));
   }
 
