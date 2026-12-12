@@ -279,6 +279,11 @@ app.post('/login', (req, res) => {
 
   const username = String(req.body.username || '').trim();
   const password = String(req.body.password || '');
+  /* حد تاني على اسم المستخدم نفسه، مش على الـ IP بس — ده بيمنع تخمين كلمة المرور من عناوين متغيرة */
+  const userGate = rl.hit('staff-user:' + username.toLowerCase(), 10, 15 * 60000);
+  if (!userGate.ok) {
+    return res.status(429).send(V.loginPage({ door, next, error: 'محاولات دخول كثيرة على الحساب ده. استنى ربع ساعة وجرّب تاني.' }));
+  }
   let user = null;
 
   if (door) {
@@ -316,6 +321,7 @@ app.post('/login', (req, res) => {
   }
 
   rl.reset('staff-login:' + clientIp(req));
+  rl.reset('staff-user:' + username.toLowerCase());
   db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), user.id);
   setSession(res, user);
   A.log(db, user, 'login', clientIp(req));
@@ -606,6 +612,20 @@ const studentAdmin = requireRole(...AFFAIRS_LIKE);
 /* نفس صفحات شئون الطلاب بس للعرض، ومعاها أدوار الإشراف */
 const oversightView = requireRole('admin', 'affairs', 'affairs_manager', 'vice_dean', 'dean');
 
+/* الحساب التجريبي بيعرض بس: أي مسار كتابة في شئون الطلاب لازم يتأكد إن الطالب تجريبي،
+   والعمليات الجماعية (استيراد كشف، تحرير كل الأقفال) مقفولة عليه خالص.
+   (قبل كده كانت الحماية على القراءة بس، فحساب تجريبي كان يقدر يحظر/يعدّل طالب حقيقي بالـ id.) */
+function demoGuardStudent(param = 'id') {
+  return (req, res, next) => {
+    if (demoRefuseReal(req, res, isDemoStudent(req.params[param]), 'الحساب التجريبي بيعدّل الطلبة التجريبيين بس.')) return;
+    next();
+  };
+}
+function demoRefuseBulk(req, res, next) {
+  if (demoScoped(req)) return forbidden(req, res, 'الحساب التجريبي مش بينفّذ عمليات جماعية على بيانات الكلية.');
+  next();
+}
+
 function affairsOverview() {
   const lectures = ATT.lectureList();
   const rep = ATT.report();
@@ -650,11 +670,11 @@ function adminAction(status, notice) {
   };
 }
 
-app.post('/affairs/approve/:id', studentAdmin, adminAction('active', (s) => `تم تفعيل حساب ${s.name}.`));
-app.post('/affairs/block/:id', studentAdmin, adminAction('blocked', (s) => `تم حظر حساب ${s.name}.`));
-app.post('/affairs/pending/:id', studentAdmin, adminAction('pending', (s) => `تم رفع الحظر عن ${s.name} — الحساب الآن بانتظار الموافقة.`));
+app.post('/affairs/approve/:id', studentAdmin, demoGuardStudent('id'), adminAction('active', (s) => `تم تفعيل حساب ${s.name}.`));
+app.post('/affairs/block/:id', studentAdmin, demoGuardStudent('id'), adminAction('blocked', (s) => `تم حظر حساب ${s.name}.`));
+app.post('/affairs/pending/:id', studentAdmin, demoGuardStudent('id'), adminAction('pending', (s) => `تم رفع الحظر عن ${s.name} — الحساب الآن بانتظار الموافقة.`));
 
-app.post('/affairs/reset/:id', studentAdmin, (req, res) => {
+app.post('/affairs/reset/:id', studentAdmin, demoGuardStudent('id'), (req, res) => {
   const student = reloadStudent(req.params.id);
   if (student) S.resetAccount(student.id, req.user);
   res.redirect('/affairs?notice=' + encodeURIComponent(student
@@ -662,7 +682,7 @@ app.post('/affairs/reset/:id', studentAdmin, (req, res) => {
     : 'الطالب غير موجود.'));
 });
 
-app.post('/affairs/verify-email/:id', studentAdmin, (req, res) => {
+app.post('/affairs/verify-email/:id', studentAdmin, demoGuardStudent('id'), (req, res) => {
   const student = reloadStudent(req.params.id);
   if (!student) return res.redirect('/affairs');
   db.prepare("UPDATE students SET email_verified = 1, verified_at = ?, status = CASE WHEN status = 'blocked' THEN 'blocked' ELSE 'pending' END WHERE id = ?")
@@ -723,7 +743,7 @@ function doRosterImport(req, res, lectureId) {
   rosterFeedback(req, res, lectureId, { summary });
 }
 
-app.post('/affairs/roster/import', studentAdmin, (req, res) => {
+app.post('/affairs/roster/import', studentAdmin, demoRefuseBulk, (req, res) => {
   const lectureId = req.body.lecture_id ? Number(req.body.lecture_id) : null;
   if (lectureId && !ATT.getLecture(lectureId)) return renderAffairs(req, res, { notice: 'المادة غير موجودة.' });
   doRosterImport(req, res, lectureId);
@@ -803,7 +823,7 @@ app.get('/affairs/roster/:lectureId/export.csv', studentAdmin, (req, res) => {
   csvSend(res, `roster-${lecture.code}.csv`, rows);
 });
 
-app.post('/affairs/roster/:lectureId/add', studentAdmin, (req, res) => {
+app.post('/affairs/roster/:lectureId/add', studentAdmin, demoRefuseBulk, (req, res) => {
   const lecture = ATT.getLecture(req.params.lectureId);
   if (!lecture) return res.redirect('/affairs/rosters?e=' + encodeURIComponent('المادة غير موجودة.'));
   const sid = String(req.body.student_id || '').trim();
@@ -821,7 +841,7 @@ app.post('/affairs/roster/:lectureId/add', studentAdmin, (req, res) => {
     exists ? 'الطالب في الكشف بالفعل.' : `اتضاف ${student.name} للكشف.`));
 });
 
-app.post('/affairs/roster/:lectureId/:studentId/remove', studentAdmin, (req, res) => {
+app.post('/affairs/roster/:lectureId/:studentId/remove', studentAdmin, demoRefuseBulk, (req, res) => {
   const lecture = ATT.getLecture(req.params.lectureId);
   if (!lecture) return res.redirect('/affairs/rosters?e=' + encodeURIComponent('المادة غير موجودة.'));
   const n = db.prepare('DELETE FROM enrollments WHERE lecture_id = ? AND student_id = ?')
@@ -839,13 +859,13 @@ app.get('/affairs/roster/:lectureId', studentAdmin, (req, res) => {
   }));
 });
 
-app.post('/affairs/roster/:lectureId/import', studentAdmin, (req, res) => {
+app.post('/affairs/roster/:lectureId/import', studentAdmin, demoRefuseBulk, (req, res) => {
   const lectureId = Number(req.params.lectureId);
   if (!ATT.getLecture(lectureId)) return res.redirect('/affairs/rosters');
   doRosterImport(req, res, lectureId);
 });
 
-app.post('/affairs/conflicts/:id/resolve', studentAdmin, (req, res) => {
+app.post('/affairs/conflicts/:id/resolve', studentAdmin, demoRefuseBulk, (req, res) => {
   S.resolveConflict(req.params.id, req.user);
   res.redirect('/affairs/rosters?notice=' + encodeURIComponent('تم تعليم الفرق كمراجَع.'));
 });
@@ -910,7 +930,7 @@ app.get('/affairs/:id/edit', studentAdmin, (req, res) => {
   res.send(VAdmin.studentEditPage({ user: req.user, student, error: null }));
 });
 
-app.post('/affairs/:id/edit', studentAdmin, (req, res) => {
+app.post('/affairs/:id/edit', studentAdmin, demoGuardStudent('id'), (req, res) => {
   const result = S.updateStudent(req.params.id, {
     name: req.body.name, group: req.body.group, mobile: req.body.mobile, email: req.body.email,
     national_id: req.body.national_id
@@ -923,12 +943,12 @@ app.post('/affairs/:id/edit', studentAdmin, (req, res) => {
   res.redirect('/affairs?notice=' + encodeURIComponent(`تم تحديث بيانات ${result.student.name}.`));
 });
 
-app.post('/affairs/locks/:id/release', studentAdmin, (req, res) => {
+app.post('/affairs/locks/:id/release', studentAdmin, demoRefuseBulk, (req, res) => {
   S.releaseLock(Number(req.params.id), req.user);
   res.redirect('/affairs?notice=' + encodeURIComponent('تم تحرير قفل الجهاز.'));
 });
 
-app.post('/affairs/locks/release-all', studentAdmin, (req, res) => {
+app.post('/affairs/locks/release-all', studentAdmin, demoRefuseBulk, (req, res) => {
   const n = S.releaseAllLocks(req.user);
   res.redirect('/affairs?notice=' + encodeURIComponent(`تم تحرير ${n} قفل جهاز.`));
 });
