@@ -238,17 +238,19 @@ const settingsOf = (row) => ({
   ...(JSON.parse(row.settings || '{}'))
 });
 /* عنوان العميل الحقيقي خلف Cloudflare + Render:
-   - cf-connecting-ip بيحطه Cloudflare ومش بيقبل تزوير.
-   - لو مش موجود، آخر قيمة في X-Forwarded-For هي اللي الوكيل القريب ضافها (أول قيمة
-     المستدعي بيتحكم فيها، وده اللي كان بيسمح بتجاوز كل الحدود).
-   - لو مفيش أي هيدر، عنوان السوكيت. */
+   - cf-connecting-ip لو موجود (بيحطه Cloudflare، مفيش تزوير).
+   - غير كده أول قيمة في X-Forwarded-For: الوكلاء هنا بيضيفوا عنوان العميل في الأول
+     (اتأكدت بالتجربة على الإنتاج: تغيير قيمة الهيدر اللي بيبعتها العميل ما بيغيّرش
+     العدّاد، وقيمة العنوان الحقيقي بتتضاف في الأول).
+   - آخر حل: عنوان السوكيت. */
 const clientIp = (req) => {
   const cf = String(req.get('cf-connecting-ip') || '').trim();
   if (cf) return cf;
   const xff = String(req.get('x-forwarded-for') || '').split(',').map((v) => v.trim()).filter(Boolean);
-  if (xff.length) return xff[xff.length - 1];
+  if (xff.length) return xff[0];
   return String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
 };
+
 const nowIso = () => new Date().toISOString();
 /* خلية CSV: أي قيمة بتبدأ بـ = + - @ تاب أو CR بتتسبق بفاصلة عليا عشان Excel
    ما ينفّذهاش كمعادلة (طالب يقدر يحدد اسمه الظاهر). */
