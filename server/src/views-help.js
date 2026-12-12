@@ -12,6 +12,12 @@ function helpPanel(role) {
   const chips = HELP.chips(role, 6);
   return `
 <link rel="stylesheet" href="/help.css">
+<style>
+  /* قاعدة أساسية جوّه الصفحة نفسها: اللوحة display:flex، فمن غير [hidden] دي
+     كانت بتفضل ظاهرة بعد القفل حتى لو ملف الستايل ماوصلش. */
+  .help-panel[hidden]{display:none !important}
+  @media (max-width:520px){ .help-x{width:40px;height:40px;font-size:26px} .help-fab{padding:12px 18px;font-size:15px} }
+</style>
 <div class="help-wrap" data-help-role="${esc(role)}">
   <button type="button" class="help-fab" id="helpFab" aria-expanded="false" aria-controls="helpPanel">
     <span class="help-fab-ic">؟</span><span>مساعدة</span>
