@@ -40,21 +40,27 @@ function tempPassword(len = 10) {
   return out;
 }
 
-const once = new Map(); // key -> { value, exp }
+/* قيم لمرة واحدة (زي كلمة المرور المؤقتة اللي بتتعرض مرة واحدة) —
+   بتتخزن في قاعدة البيانات مش في الذاكرة، عشان تبقى شغالة لو التطبيق على أكتر من نسخة. */
 const ONCE_TTL = 10 * 60 * 1000;
 function putOnce(value) {
   const key = crypto.randomBytes(12).toString('base64url');
-  once.set(key, { value, exp: Date.now() + ONCE_TTL });
-  if (once.size > 500) {
-    for (const [k, v] of once) if (v.exp < Date.now()) once.delete(k);
-  }
+  const now = Date.now();
+  db.prepare('INSERT INTO once_tokens (token_key, value, expires_at) VALUES (?,?,?)')
+    .run(key, JSON.stringify(value === undefined ? null : value), new Date(now + ONCE_TTL).toISOString());
+  try {
+    db.prepare('DELETE FROM once_tokens WHERE expires_at < ?').run(new Date(now).toISOString());
+  } catch (e) { /* التنضيف اختياري */ }
   return key;
 }
 function takeOnce(key) {
-  const row = once.get(String(key || ''));
+  const k = String(key || '');
+  if (!k) return null;
+  const row = db.prepare('SELECT value, expires_at FROM once_tokens WHERE token_key = ?').get(k);
   if (!row) return null;
-  once.delete(String(key));
-  return row.exp > Date.now() ? row.value : null;
+  db.prepare('DELETE FROM once_tokens WHERE token_key = ?').run(k);
+  if (Date.parse(row.expires_at) <= Date.now()) return null;
+  try { return JSON.parse(row.value); } catch (e) { return null; }
 }
 
 /* ---------- قراءات ---------- */
