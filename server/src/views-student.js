@@ -271,7 +271,7 @@ function codePage({ student }) {
       <div class="stu-head"><div class="in">
         <div class="lect">كود الحضور اليدوي</div>
         <h2>اكتب الكود الظاهر على شاشة المحاضرة</h2>
-        <div class="meta"><span>${icon('clock')}الكود بيتغيّر كل ١٠ ثوانٍ</span></div>
+        <div class="meta"><span>${icon('clock')}الكود بيتغيّر كل ٣٠ ثانية</span></div>
       </div></div>
       <div class="stu-body" id="code-root">
         <form class="stu-form" id="code-form">

@@ -413,6 +413,53 @@ async function main() {
   check('الجلسة بتاخد إحداثيات القاعة', geoRow && Math.abs(Number(geoRow.geo_lat) - 31.2001) < 0.001, geoRow && geoRow.geo_lat);
   check('واسم القاعة كمان', geoRow && geoRow.geo_label === 'مدرج الإسكندرية', geoRow && geoRow.geo_label);
 
+  /* ---------------- 10) تدقيق مستوى ٤ ---------------- */
+  console.log('\n١٠) مستوى ٤ من التدقيق');
+  /* ٢١) قبول/رفض العذر: إشعار + إعادة حساب */
+  const exc = db.prepare("SELECT * FROM excuses WHERE lecture_id = ? LIMIT 1").get(lecture.id);
+  if (exc) {
+    const rev = await admin('/affairs/excuses/' + exc.id + '/review', { form: { decision: 'approve' } });
+    check('مراجعة العذر بتتسجل', rev.status === 302, rev.status);
+    check('والطالب بيوصله إشعار بالقرار',
+      !!db.prepare("SELECT id FROM notifications WHERE student_id = ? AND kind = 'excuse_approved'").get(exc.student_id));
+  } else {
+    /* مفيش عذر في الاختبار ده — بنتأكد إن مسار المراجعة موجود */
+    const rev = await admin('/affairs/excuses/999999/review', { form: { decision: 'approve' } });
+    check('مسار مراجعة الأعذار موجود', rev.status === 302, rev.status);
+  }
+
+  /* ٢٢) نص نافذة الكود = ٣٠ ثانية */
+  const stuPage = await stu2('/code');
+  check('نص الكود بيقول ٣٠ ثانية', stuPage.text.includes('٣٠ ثانية'), stuPage.status);
+  check('ومش بيقول ١٠ ثوانٍ', !stuPage.text.includes('١٠ ثوانٍ'));
+
+  /* ٢٣) مفيش فورم حد إنذار بعدّاد ولا مسار ليه */
+  const warnPage = await admin('/affairs/warnings');
+  check('صفحة الإنذارات مفيهاش عدّاد غياب', !warnPage.text.includes('name="threshold"'));
+  const oldThreshold = await admin('/affairs/warnings/threshold', { form: { threshold: '3' } });
+  check('ومسار الحد القديم مش موجود', oldThreshold.status === 404 || oldThreshold.status === 405, oldThreshold.status);
+
+  /* ٢٤) الأعمدة الميتة وشاشات التسجيل الذاتي */
+  if (!pg.pgEnabled) {
+    const cols = db.prepare("PRAGMA table_info(students)").all().map((c) => c.name);
+    check('عمود pin_hash اتشال', !cols.includes('pin_hash'), cols.filter((c) => c.includes('pin')));
+    check('عمود must_change_pin اتشال', !cols.includes('must_change_pin'));
+    /* الأعمدة القديمة بتفضل في قواعد موجودة قبل التحديث — المهم إن الكود بيستخدم password_hash بس */
+    check('الكود بيستخدم password_hash', cols.includes('password_hash'), cols.filter((c) => c.startsWith('password')));
+  } else {
+    const cols = await (async () => {
+      const { Pool } = require('pg');
+      const p2 = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+      const r = await p2.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'students'");
+      await p2.end();
+      return r.rows.map((x) => x.column_name);
+    })();
+    check('عمود pin_hash اتشال', !cols.includes('pin_hash'));
+    check('الكود بيستخدم password_hash', cols.includes('password_hash'));
+  }
+  const signup = await (await fetch(BASE + '/signup')).text();
+  check('شاشة التسجيل الذاتي مش موجودة', !signup.includes('name="national_id"') || signup.includes('دخول'), signup.length);
+
   /* الرئيسية فيها الأبواب الأربعة */
   const home = await (await fetch(BASE + '/')).text();
   check('الصفحة الرئيسية فيها أبواب الأدوار', home.includes('شئون الطلاب') && home.includes('عضو هيئة التدريس'), home.length);

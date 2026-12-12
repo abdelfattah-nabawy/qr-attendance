@@ -61,7 +61,7 @@ function sessionPage({ user, session, lecture, totals }) {
                     <span id="ring-tx">10</span></div>
                 </div>
                 <div class="row" style="gap:8px"><span class="badge b-ok" id="qr-state"><i class="d"></i>الكود صالح الآن</span>
-                  <span class="tiny" style="color:#7f96ad">يتجدد كل ١٠ ثوانٍ</span></div>
+                  <span class="tiny" style="color:#7f96ad">يتجدد كل ٣٠ ثانية</span></div>
                 <ul class="tips">
                   <li>${icon('shield')}<span>الكود موقّع على السيرفر ومرتبط بالجلسة؛ لقطة الشاشة تنتهي صلاحيتها خلال ثوانٍ.</span></li>
                   <li>${icon('phone')}<span>الطالب يمسح الكود بكاميرا الهاتف ويسجّل حضوره من المتصفح دون تطبيق.</span></li>
@@ -137,7 +137,7 @@ function screenPage({ session, lecture }) {
       <p class="screen-url" id="screen-url"></p>
     </div>
   </div>
-  <footer class="screen-foot"><span>الكود يتجدد تلقائيًا كل ١٠ ثوانٍ</span><span>حضور · نظام حضور المحاضرات</span></footer>
+  <footer class="screen-foot"><span>الكود يتجدد تلقائيًا كل ٣٠ ثانية</span><span>حضور · نظام حضور المحاضرات</span></footer>
 </div>
 <script src="/qrcode.js"></script>
 <script src="/screen.js"></script>

@@ -339,62 +339,17 @@ app.post('/password', requireRole(...U.ROLES), (req, res) => {
 /* =======================================================================
    حسابات الطلاب: تسجيل ← تأكيد بريد ← موافقة (مسار اختياري، مغلق افتراضيًا)
    ======================================================================= */
-function signupGroups() {
-  return db.prepare("SELECT DISTINCT group_name FROM students WHERE group_name IS NOT NULL AND group_name <> '' ORDER BY group_name LIMIT 20")
-    .all().map((r) => r.group_name);
-}
-
 function selfSignupOnly(req, res, next) {
   if (config.selfSignup) return next();
   return res.redirect('/student/login?next=' + encodeURIComponent(safeNext(req.query.next || req.body.next, '')));
 }
 
-app.get('/signup', selfSignupOnly, (req, res) => {
-  if (req.student) return res.redirect('/me');
-  res.send(VStu.signupPage({ groups: signupGroups(), next: safeNext(req.query.next, '') }));
+/* التسجيل الذاتي اتقفل نهائيًا: الحسابات بتتعمل من كشف الكلية أو من شئون الطلاب.
+   /signup بيفضل بيحوّل لتسجيل دخول الطالب عشان أي لينك قديم ما يبوظش. */
+app.get('/signup', (req, res) => {
+  res.redirect('/student/login' + (req.query.next ? '?next=' + encodeURIComponent(safeNext(req.query.next, '')) : ''));
 });
-
-app.post('/signup', selfSignupOnly, async (req, res) => {
-  const ip = clientIp(req);
-  const gate = rl.hit('signup:' + ip, 12, 60 * 60000);
-  if (!gate.ok) {
-    return res.status(429).send(VStu.signupPage({
-      values: req.body, next: safeNext(req.body.next, ''),
-      groups: signupGroups(),
-      errors: ['عدد محاولات التسجيل من هذا الجهاز كبير. حاول بعد قليل.']
-    }));
-  }
-
-  const check = S.validateSignup(req.body);
-  if (!check.ok) {
-    const values = { ...req.body, password: undefined, password2: undefined };
-    return res.status(400).send(VStu.signupPage({
-      values, errors: check.errors, next: safeNext(req.body.next, ''), groups: signupGroups()
-    }));
-  }
-
-  const created = S.createAccount(check.values, ip);
-  if (!created.ok) {
-    const values = { ...req.body, password: undefined, password2: undefined };
-    return res.status(409).send(VStu.signupPage({
-      values, errors: created.errors, next: safeNext(req.body.next, ''), groups: signupGroups()
-    }));
-  }
-
-  const issued = S.issueCode(created.student, ip);
-  if (!issued.ok) {
-    return res.redirect('/verify?email=' + encodeURIComponent(created.student.email) +
-      '&next=' + encodeURIComponent(safeNext(req.body.next, '')) + '&wait=' + issued.retryAfter);
-  }
-
-  const mail = mailer.verificationEmail({ name: created.student.name, code: issued.code, minutes: config.verification.ttlMinutes });
-  const sent = await mailer.sendMail({ to: created.student.email, ...mail });
-  db.prepare('INSERT INTO mail_log (to_email, subject, mode, ok, error) VALUES (?,?,?,?,?)')
-    .run(created.student.email, mail.subject, sent.mode, sent.ok ? 1 : 0, sent.error || null);
-
-  res.redirect('/verify?email=' + encodeURIComponent(created.student.email) +
-    '&next=' + encodeURIComponent(safeNext(req.body.next, '')) + (sent.ok ? '&sent=1' : '&mailerr=1'));
-});
+app.post('/signup', (req, res) => res.redirect('/student/login'));
 
 function verifyView(req, res, { error = null, info = null, status = 200 } = {}) {
   const email = String(req.query.email || req.body.email || '').trim();
@@ -2128,8 +2083,24 @@ app.get('/affairs/excuses/:id/image', studentAdmin, (req, res) => {
 
 app.post('/affairs/excuses/:id/review', studentAdmin, (req, res) => {
   const out = EX.review(Number(req.params.id), String(req.body.decision || ''), req.user, req.body.note);
+  if (out.ok) {
+    const row = out.row;
+    /* العذر بيغيّر نسبة الغياب، فلازم إشعار للطالب + إعادة حساب الإنذارات على المادة */
+    try {
+      const approved = row.status === 'approved';
+      db.prepare(`INSERT INTO notifications (student_id, lecture_id, kind, title, body, link, created_at, email_status)
+        VALUES (?,?,?,?,?,?,?, 'in-app')
+        ON CONFLICT (student_id, lecture_id, kind) DO UPDATE SET
+          title = excluded.title, body = excluded.body, created_at = excluded.created_at, read_at = NULL`)
+        .run(row.student_id, row.lecture_id || null, 'excuse_' + row.status,
+          approved ? 'تم قبول عذرك' : 'تم رفض عذرك',
+          approved ? 'العذر اتحسب في نسبة الغياب.' : 'العذر اترفض — الغياب اتحسب في النسبة.',
+          '/me', nowIso());
+    } catch (e) { console.error('[عذر] إشعار:', e.message); }
+    if (row.lecture_id) { try { AUTO.run(row.lecture_id, req.user); } catch (e) { console.error('[إنذار آلي]', e.message); } }
+  }
   res.redirect('/affairs/excuses?' + (out.ok
-    ? 'notice=' + encodeURIComponent('تم تحديث حالة العذر.')
+    ? 'notice=' + encodeURIComponent('تم تحديث حالة العذر، واتحسبت النسبة من جديد.')
     : 'e=' + encodeURIComponent(out.error)));
 });
 
