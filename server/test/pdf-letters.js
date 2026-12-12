@@ -30,7 +30,8 @@ const imageCount = (buf) => (buf.toString('latin1').match(/\/Subtype\s*\/Image/g
 
   /* ٣) لو الشعار مش موجود، الخطاب يطلع عادي من غيره */
   const hidden = [];
-  for (const name of fs.readdirSync(LOGO_DIR)) {
+  const logoFiles = fs.existsSync(LOGO_DIR) ? fs.readdirSync(LOGO_DIR) : [];
+  for (const name of logoFiles) {
     if (!/\.(png|jpg)$/i.test(name)) continue;
     const from = path.join(LOGO_DIR, name);
     const to = from + '.hidden';
