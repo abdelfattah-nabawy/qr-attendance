@@ -367,6 +367,14 @@ const PG_SCHEMA = [
     review_note TEXT,
     UNIQUE (student_id, session_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS help_questions (
+    id SERIAL PRIMARY KEY,
+    role TEXT NOT NULL,
+    question TEXT NOT NULL,
+    matched_id TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_help_unanswered ON help_questions(matched_id, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_excuses_status ON excuses(status, submitted_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_at DESC)'
 ];
