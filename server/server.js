@@ -57,6 +57,16 @@ const demoInfo = D.seedDemoAccounts();
 const arDigits = (v) => String(v).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
 
 const app = express();
+
+/* رؤوس أمان أساسية: مفيش CSP (الصفحات فيها سكربتات inline كتير، وCSP صارم محتاج مراجعة
+   منفصلة)، بس nosniff ومنع التأطير والـ referrer بيقفلوا الثغرات الرخيصة. */
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  if (config.isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
 const PORT = config.port;
 
 app.disable('x-powered-by');
