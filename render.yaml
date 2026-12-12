@@ -45,9 +45,10 @@ services:
         value: /opt/render/project/src/server/data/backups
       - key: NATIONAL_ID_MODE
         value: last4
-      # بيانات تجريبية لكل الأدوار (تتحذف بضغطة من صفحة النظام)
+      # بيانات تجريبية: مقفولة في الإنتاج. افتحها بالزر في لوحة المدير لما تحتاج عرض تجريبي،
+      # أو حط القيمة "1" هنا مؤقتًا لو عايزها تتزرع مع كل نشر.
       - key: SEED_DEMO_ACCOUNTS
-        value: "1"
+        value: "0"
       # التسجيل الذاتي بالبريد مغلق: الحسابات من كشف الكلية
       - key: SELF_SIGNUP
         value: "0"
