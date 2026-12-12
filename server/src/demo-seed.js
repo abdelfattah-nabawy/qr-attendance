@@ -38,7 +38,11 @@ const LECTURE = { code: 'DEMO-101', name: 'مادة تجريبية — تمري�
 
 function ensureUser(spec) {
   const existing = db.prepare('SELECT * FROM users WHERE username = ? AND role = ?').get(spec.username, spec.role);
-  if (existing) return { user: existing, created: false };
+  if (existing) {
+    /* موجود وموقوف؟ نرجّعه شغّال — الزرع من لوحة المدير لازم يرجّع الحسابات التجريبية زي ما كانت */
+    if (!existing.active) db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(existing.id);
+    return { user: db.prepare('SELECT * FROM users WHERE id = ?').get(existing.id), created: false, reactivated: !existing.active };
+  }
   /* DEMO_PASSWORD للاختبارات بس — في الإنتاج كلمة المرور عشوائية والدخول برابط إعداد */
   const fixed = String(spec.password || process.env.DEMO_PASSWORD || '');
   const pass = fixed || randomPass();
@@ -51,7 +55,13 @@ function ensureUser(spec) {
 
 function ensureStudent(spec) {
   const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(spec.id);
-  if (existing) return { student: existing, created: false };
+  if (existing) {
+    /* نفس الفكرة: طالب تجريبي متوقف بيرجع شغّال لما نزرع الحسابات التجريبية تاني */
+    if (!existing.active || existing.status !== 'active') {
+      db.prepare("UPDATE students SET active = 1, status = 'active' WHERE id = ?").run(existing.id);
+    }
+    return { student: db.prepare('SELECT * FROM students WHERE id = ?').get(existing.id), created: false };
+  }
   const f = nationalIdFields(spec.nid);
   db.prepare(`INSERT INTO students
     (id, name, group_name, status, active, source, national_id_hash, national_id_hash_alt, national_id_tail, is_demo)
