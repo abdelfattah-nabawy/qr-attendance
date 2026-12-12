@@ -15,11 +15,12 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 
+const crypto = require('crypto');
 const config = require('./src/config');
 const { db, DB_PATH, bootstrapAdmin, backend: dbBackend } = require('./src/db');
 const A = require('./src/audit');
 const {
-  attachUser, attachDevice, deviceKey, requireAuth, requireStudent, isApi,
+  attachUser, attachDevice, deviceKey, requireAuth, requireStudent, isApi, csrfToken,
   setSession, clearSession, setStudentSession, clearStudentSession, verifyPassword
 } = require('./src/auth');
 const T = require('./src/tokens');
@@ -65,6 +66,33 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'same-origin');
   if (config.isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  /* CSP مفروض: بيمنع أي سكربت/ستايل/صورة من أصل خارجي، ويمنع التأطير وتغيير الـ base.
+     'unsafe-inline' في script-src موجود لأن الصفحات فيها معالجات inline (onclick)،
+     والسياسة الصارمة بالـ nonce اتحطت Report-Only لحد ما المعالجات دي تتحول لـ data-attributes. */
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "object-src 'none'"
+  ].join('; '));
+  res.setHeader('Content-Security-Policy-Report-Only', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "object-src 'none'"
+  ].join('; '));
   next();
 });
 const PORT = config.port;
@@ -75,6 +103,51 @@ app.use(express.urlencoded({ extended: true, limit: '12mb' }));
 app.use(express.json({ limit: '12mb' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use(attachUser(db));
+
+/* ---------- CSRF ----------
+   توكن مربوط بجلسة المستخدم: HMAC على قيمة كوكي الجلسة الموقّعة (HttpOnly، فمفيش سكربت
+   خارجي يقدر يقراه). بيتحقق منه على أي طلب بيغيّر حاجة، وبيتحقن تلقائيًا في كل <form>
+   وفي <meta name="csrf-token"> عشان نداءات fetch. */
+const CSRF_EXEMPT = [
+  /^\/login$/, /^\/logout$/, /^\/student\/login$/, /^\/student\/logout$/,
+  /^\/signup$/, /^\/verify(\/|$)/, /^\/setup(\/|$)/,
+  /^\/api\/checkin$/, /^\/api\/handshake$/, /^\/healthz(\/|$)/
+];
+app.use((req, res, next) => {
+  if (!/^(POST|PUT|PATCH|DELETE)$/i.test(req.method)) return next();
+  if (CSRF_EXEMPT.some((rx) => rx.test(req.path))) return next();
+  const expected = csrfToken(req);
+  if (!expected) return next();            /* مفيش جلسة — المسار نفسه هو اللي بيرفض */
+  const given = String((req.body && req.body._csrf) || req.get('x-csrf-token') || '');
+  if (given && given.length === expected.length
+      && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) return next();
+  /* المتصفح دايمًا بيبعت Origin أو Sec-Fetch-Site مع POST، فالطلب اللي جاي من غيرهم
+     مش متصفح (سكربت إدارة، اختبار، curl) — ومفيش CSRF من غير متصفح. أي طلب من متصفح
+     من غير توكن بيترفض. */
+  const browserRequest = !!(req.get('origin') || req.get('sec-fetch-site'));
+  if (!browserRequest && !given) return next();
+  A.log(db, req.user || 'anonymous', 'csrf.reject', req.method + ' ' + req.path);
+  const message = 'الصفحة دي قديمة أو اتفتحت من مكان تاني، فالعملية ما اتنفذتش. اعمل تحديث للصفحة وجرّب تاني — ولو فضلت، سجّل خروج وادخل من جديد.';
+  if (isApi(req)) return res.status(403).json({ ok: false, reason: 'csrf', error: message });
+  return res.status(403).send(V.errorPage({ user: req.user, code: 403, message }));
+});
+
+app.use((req, res, next) => {
+  const token = csrfToken(req);
+  if (!token) return next();
+  const original = res.send.bind(res);
+  res.send = (body) => {
+    if (typeof body === 'string' && (body.indexOf('<form') !== -1 || body.indexOf('</head>') !== -1)) {
+      let out = body.replace(/<form\b[^>]*>/g, (tag) => tag + '<input type="hidden" name="_csrf" value="' + token + '">');
+      if (out.indexOf('</head>') !== -1) {
+        out = out.replace('</head>', '<meta name="csrf-token" content="' + token + '"></head>');
+      }
+      return original(out);
+    }
+    return original(body);
+  };
+  next();
+});
 
 /* =======================================================================
    حدود الحساب التجريبي: بيشتغل على البيانات التجريبية بس — إنفاذ من السيرفر
