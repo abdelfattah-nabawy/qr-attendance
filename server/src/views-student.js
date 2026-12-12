@@ -157,13 +157,30 @@ function studentShell({ title, student, body, unread = 0 }) {
 </body></html>`;
 }
 
-function mePage({ student, stats, records, courses = [], notice = null, error = null, unread = 0, warnings = [] }) {
+function mePage({ student, stats, records, courses = [], clinical = [], notice = null, error = null, unread = 0, warnings = [] }) {
   const rows = records.map((r) => `
     <tr>
       <td><div class="cell-main">${esc(r.title)}</div><div class="cell-sub">${esc(r.lecture_code || '')} · ${esc(r.hall || '')}</div></td>
       <td class="nowrap">${fmtDayShort(r.opened_at)}<div class="cell-sub">${fmtTime(r.checked_at)}</div></td>
       <td class="nowrap">${r.method === 'manual' ? '<span class="badge b-warn">يدوي</span>' : '<span class="badge b-ok">QR</span>'}</td>
     </tr>`).join('');
+
+  const clinicalBox = (clinical || []).length ? `
+    <div class="card" style="margin-top:16px">
+      <div class="card-h"><h3>${icon('cal')}ساعات التدريب الإكلينيكي</h3><span class="pill">${clinical.length} مادة</span></div>
+      <div class="card-b">
+        ${clinical.map((c) => `
+          <div style="margin-bottom:10px">
+            <div class="row" style="gap:8px;align-items:center">
+              <b class="small">${esc(c.code)} — ${esc(c.name)}</b>
+              <span class="grow"></span>
+              <span class="tiny ${c.complete ? 'ok' : 'muted'}">${c.done} / ${c.required || '—'} ساعة</span>
+            </div>
+            <div class="bar" style="margin-top:4px"><i style="width:${c.pct}%"></i></div>
+            <div class="tiny muted">${c.shifts} وردية معتمدة${c.required ? (c.complete ? ' · مكتمل' : ` · ناقص ${c.remaining} ساعة`) : ' · المطلوب لسه متحددش'}</div>
+          </div>`).join('')}
+      </div>
+    </div>` : '';
 
   const warnBox = warnings.length ? `
     <div class="card" style="margin-top:16px;border-color:#fca5a5">
@@ -249,6 +266,7 @@ function mePage({ student, stats, records, courses = [], notice = null, error = 
         </form>
       </div>
     </div>
+    ${clinicalBox}
     ${warnBox}
     <div class="card" style="margin-top:16px">
       <div class="card-h"><h3>سجل الحضور</h3><span class="pill">${records.length} جلسة</span></div>

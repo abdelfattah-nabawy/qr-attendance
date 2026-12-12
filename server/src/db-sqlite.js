@@ -187,6 +187,37 @@ CREATE TABLE IF NOT EXISTS letters (
   created_at TEXT NOT NULL,
   created_by TEXT
 );
+CREATE TABLE IF NOT EXISTS clinical_shifts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lecture_id INTEGER NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+  hospital TEXT,
+  ward TEXT,
+  shift_date TEXT NOT NULL,
+  start_time TEXT,
+  end_time TEXT,
+  hours REAL NOT NULL DEFAULT 0,
+  supervisor_user_id INTEGER,
+  supervisor_name TEXT,
+  group_name TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_by INTEGER,
+  created_at TEXT NOT NULL,
+  signed_at TEXT,
+  signed_by INTEGER,
+  signed_by_name TEXT,
+  is_demo INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_clinical_lecture ON clinical_shifts(lecture_id, shift_date);
+CREATE TABLE IF NOT EXISTS clinical_attendance (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  shift_id INTEGER NOT NULL REFERENCES clinical_shifts(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  present INTEGER NOT NULL DEFAULT 1,
+  hours REAL NOT NULL DEFAULT 0,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (shift_id, student_id)
+);
 CREATE TABLE IF NOT EXISTS device_locks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   device_key TEXT NOT NULL,
@@ -528,6 +559,7 @@ CREATE INDEX IF NOT EXISTS idx_excuses_student ON excuses(student_id, submitted_
   addColumn('excuses', 'is_demo', 'INTEGER');
   addColumn('timetable_slots', 'kind', 'TEXT');
   addColumn('letters', 'guardian', 'TEXT');
+  addColumn('lectures', 'clinical_required_hours', 'REAL');
   addColumn('letters', 'lecture_id', 'INTEGER');
   addColumn('timetable_slots', 'hours', 'REAL');
   addColumn('enrollments', 'is_demo', 'INTEGER');

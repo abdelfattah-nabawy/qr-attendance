@@ -79,12 +79,12 @@ function attendanceSheet(lectureId) {
 }
 
 /** كشف فرقة: نسبة كل طالب في كل مادة */
-function levelSheet(levelNumValue) {
+function levelSheet(levelNumValue, { demoOnly = false } = {}) {
   const level = regulation.levelNum(levelNumValue);
   if (!level) return null;
   const lectures = attendance.lectureList().filter((l) => regulation.levelNum(l.level) === level);
   const students = db.prepare(`SELECT id, name, group_name FROM students
-    WHERE active = 1 AND level = ? ORDER BY group_name, name`).all(level);
+    WHERE active = 1 AND level = ? ${demoOnly ? 'AND is_demo = 1' : ''} ORDER BY group_name, name`).all(level);
   const reports = new Map();
   lectures.forEach((l) => { const rep = attendance.courseReport(l.id); if (rep) reports.set(l.id, rep); });
 

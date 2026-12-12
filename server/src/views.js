@@ -65,6 +65,7 @@ function navFor(user) {
       ['/timetable', 'timetable', 'الجدول'],
       ['/stats', 'stats', 'الإحصائيات'],
       ['/faculty', 'faculty', 'لوحة التدريس'],
+      ['/clinical', 'clinical', 'التدريب الإكلينيكي'],
       ['/lectures', 'lectures', 'مواد التدريس'],
       ['/reports', 'reports', 'تقاريري'],
       ['/admin/setup-links', 'setup', 'روابط الإعداد'],
@@ -89,6 +90,7 @@ function navFor(user) {
       ['/affairs', 'affairs', 'الطلاب'],
       ['/affairs/attendance', 'attendance', 'الحضور'],
       ['/affairs/rosters', 'rosters', 'كشوف المواد'],
+      ['/clinical', 'clinical', 'التدريب الإكلينيكي'],
       ['/affairs/warnings', 'warnings', 'الإنذارات'],
       ['/affairs/deprived', 'deprived', 'الحرمان'],
       ['/affairs/excuses', 'excuses', 'الأعذار'],
@@ -117,11 +119,12 @@ function navFor(user) {
   if (user.role === 'dept_coordinator') {
     return [
       ['/dept', 'dept', 'قسمي'],
+      ['/clinical', 'clinical', 'التدريب الإكلينيكي'],
       ['/dept/doctors/new', 'deptNew', 'دكتور جديد'],
       ['/password', 'password', 'كلمة المرور']
     ];
   }
-  return [['/faculty', 'dashboard', 'لوحتي'], ['/sessions', 'sessions', 'جلساتي'], ['/lectures', 'lectures', 'موادي'],
+  return [['/faculty', 'dashboard', 'لوحتي'], ['/sessions', 'sessions', 'جلساتي'], ['/clinical', 'clinical', 'التدريب الإكلينيكي'], ['/lectures', 'lectures', 'موادي'],
     ['/timetable', 'timetable', 'الجدول'], ['/reports', 'reports', 'تقاريري'], ['/stats', 'stats', 'الإحصائيات']];
 }
 

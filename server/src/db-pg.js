@@ -46,6 +46,7 @@ try { db.prepare('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS is_demo INTEGER'
 try { db.prepare('ALTER TABLE excuses ADD COLUMN IF NOT EXISTS is_demo INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS kind TEXT').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE letters ADD COLUMN IF NOT EXISTS guardian TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE lectures ADD COLUMN IF NOT EXISTS clinical_required_hours DOUBLE PRECISION').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE letters ADD COLUMN IF NOT EXISTS lecture_id INTEGER').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS hours DOUBLE PRECISION').run(); } catch (e) { /* موجود */ }
 try {

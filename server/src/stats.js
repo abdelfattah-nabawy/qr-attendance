@@ -23,7 +23,7 @@ const MAX_WEEKS = 12;
 const MINE = "(l.owner_user_id = ? OR EXISTS (SELECT 1 FROM lecture_teachers lt WHERE lt.lecture_id = l.id AND lt.user_id = ?))";
 
 /** نسبة الحضور لكل مادة */
-function courses({ ownerId = null } = {}) {
+function courses({ ownerId = null, demoOnly = false } = {}) {
   const rows = db.prepare(`SELECT l.id, l.code, l.name, l.owner_user_id, u.name AS owner_name,
       (SELECT COUNT(*) FROM enrollments e WHERE e.lecture_id = l.id) AS roster,
       (SELECT COUNT(*) FROM sessions s WHERE s.lecture_id = l.id AND s.status = 'closed') AS closed,
@@ -33,7 +33,7 @@ function courses({ ownerId = null } = {}) {
         JOIN enrollments e ON e.lecture_id = s.lecture_id AND e.student_id = a.student_id
         WHERE s.lecture_id = l.id AND s.status = 'closed') AS present
     FROM lectures l LEFT JOIN users u ON u.id = l.owner_user_id
-    ${ownerId ? 'WHERE ' + MINE : ''}
+    WHERE 1=1 ${ownerId ? 'AND ' + MINE : ''} ${demoOnly ? 'AND l.is_demo = 1' : ''}
     ORDER BY l.code`).all(...(ownerId ? [Number(ownerId), Number(ownerId)] : []));
 
   return rows.map((r) => {
@@ -131,10 +131,10 @@ function trend({ weeks = 8, ownerId = null, now = new Date() } = {}) {
 }
 
 /** كل أرقام اللوحة حسب دور المستخدم */
-function overview({ role = 'admin', userId = null, now = new Date() } = {}) {
+function overview({ role = 'admin', userId = null, now = new Date(), demoOnly = false } = {}) {
   const ownerId = role === 'faculty' ? Number(userId) : null;
-  const courseRows = courses({ ownerId });
-  const trendRows = trend({ ownerId, now });
+  const courseRows = courses({ ownerId, demoOnly });
+  const trendRows = demoOnly ? [] : trend({ ownerId, now });
   const withData = courseRows.filter((c) => c.ready);
 
   const totalExpected = withData.reduce((n, c) => n + c.expected, 0);

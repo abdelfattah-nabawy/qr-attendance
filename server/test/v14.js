@@ -317,12 +317,32 @@ async function main() {
   const auditTry = await demoAff('/audit');
   check('وممنوع من سجل التغييرات', auditTry.status === 403, auditTry.status);
   const xlsxTry = await demoAff('/courses/' + realLecture + '/export.xlsx');
-  check('وممنوع من تصدير Excel', xlsxTry.status === 403, xlsxTry.status);
+  check('وممنوع من تصدير Excel لمادة حقيقية', xlsxTry.status === 403, xlsxTry.status);
   const pdfTry = await demoAff('/courses/' + realLecture + '/deprived.pdf');
-  check('وممنوع من تصدير PDF', pdfTry.status === 403, pdfTry.status);
+  check('وممنوع من تصدير PDF لمادة حقيقية', pdfTry.status === 403, pdfTry.status);
+  const realStudentPage = await demoAff('/affairs/students/20240002');
+  check('وممنوع من صفحة طالب حقيقي', realStudentPage.status === 403, realStudentPage.status);
+
+  /* الشاشات المفلترة: بتفتح، وبترجّع بيانات تجريبية بس */
   const demoWarn = await demoAff('/affairs/warnings');
-  check('لكن صفحة الإنذارات التجريبية تفتح', demoWarn.status === 200, demoWarn.status);
+  check('صفحة الإنذارات التجريبية تفتح', demoWarn.status === 200, demoWarn.status);
   check('وفيها المادة التجريبية بس', demoWarn.text.includes('DEMO-101') && !demoWarn.text.includes('NUR-501'), demoWarn.status);
+  const demoExc = await demoAff('/affairs/excuses');
+  check('الأعذار بتفتح للتجريبي', demoExc.status === 200 && demoExc.text.includes('الأعذار'), demoExc.status);
+  check('وفيها عذر تجريبي بس', demoExc.text.includes('سامي تجريبي') && !demoExc.text.includes('يوسف حسن إبراهيم'), demoExc.text);
+  const demoLetters = await demoAff('/affairs/letters');
+  check('الخطابات بتفتح للتجريبي', demoLetters.status === 200, demoLetters.status);
+  check('ومفيش فيها خطابات طلبة حقيقيين', !demoLetters.text.includes('يوسف حسن إبراهيم'));
+  const demoRosters = await demoAff('/affairs/rosters');
+  check('كشوف المواد بتفتح للتجريبي', demoRosters.status === 200, demoRosters.status);
+  check('وفيها المادة التجريبية بس', demoRosters.text.includes('DEMO-101') && !demoRosters.text.includes('NUR-501'));
+  const demoStats = await demoAff('/stats');
+  check('الإحصائيات بتفتح للتجريبي', demoStats.status === 200, demoStats.status);
+  const demoDemoCourse = db.prepare("SELECT id FROM lectures WHERE is_demo = 1").get();
+  const demoSheet = await demoAff('/courses/' + demoDemoCourse.id + '/export.xlsx');
+  check('تصدير كشف المادة التجريبية يشتغل', demoSheet.status === 200, demoSheet.status);
+  const demoLevel = await demoAff('/affairs/level/1/export.xlsx');
+  check('تصدير الفرقة للتجريبي مسموح ومفلتر', demoLevel.status === 200, demoLevel.status);
 
   const demoDoc = client();
   await demoDoc('/login', { form: { username: 'demo_doctor', password: 'v14-demo-pass-1', door: 'faculty' } });
@@ -333,6 +353,10 @@ async function main() {
   check('وممنوع يفتح جلسة حقيقية', peek.status === 403, peek.status);
   const demoFac = await demoDoc('/faculty');
   check('لكن لوحة الدكتور التجريبي تفتح', demoFac.status === 200, demoFac.status);
+  const demoReports = await demoDoc('/reports');
+  check('تقاريري بتفتح للدكتور التجريبي', demoReports.status === 200 && !demoReports.text.includes('NUR-501'), demoReports.status);
+  const demoDocStats = await demoDoc('/stats');
+  check('والإحصائيات بتفتح للدكتور التجريبي', demoDocStats.status === 200, demoDocStats.status);
   const demoSessions = await demoDoc('/sessions');
   check('وقائمة جلساته تجريبية بس', demoSessions.status === 200 && !demoSessions.text.includes('NUR-501'), demoSessions.status);
 
@@ -342,6 +366,22 @@ async function main() {
   check('الطالب التجريبي يشوف صفحته', demoMe.status === 200 || demoMe.status === 302, demoMe.status);
   const otherPage = await demoStu('/affairs/students/20240002');
   check('وممنوع من صفحة طالب تاني', otherPage.status === 403 || otherPage.status === 302, otherPage.status);
+  /* الطالب التجريبي بيمشي رحلته كاملة على بياناته */
+  const demoPwPage = await demoStu('/me/password');
+  check('صفحة كلمة المرور بتفتح له', demoPwPage.status === 200, demoPwPage.status);
+  const demoPwChange = await demoStu('/me/password', { form: { current: '30101019900011', next: 'Demo-stu-pass-1', confirm: 'Demo-stu-pass-1' } });
+  check('وبيقدر يغيّر كلمة مروره', demoPwChange.status === 302, demoPwChange.status);
+  await demoStu('/student/login', { form: { academic_number: '99900001', national_id: 'Demo-stu-pass-1' } });
+  const demoExcPage = await demoStu('/me/excuses');
+  check('صفحة أعذاري بتفتح للطالب التجريبي', demoExcPage.status === 200, demoExcPage.status);
+  const demoOpen = db.prepare("SELECT s.id FROM sessions s JOIN lectures l ON l.id = s.lecture_id WHERE l.is_demo = 1 AND s.status = 'open' LIMIT 1").get();
+  if (demoOpen) {
+    const qr = JSON.parse((await demoDoc('/api/session/' + demoOpen.id + '/qr')).text);
+    const checkin = await demoStu('/c/' + (qr.token || 'x'));
+    check('وبيسجّل حضوره بكود الجلسة التجريبية', checkin.status === 200 || checkin.status === 302, { s: checkin.status, t: qr.token ? 'yes' : 'no' });
+  } else {
+    check('مفيش جلسة تجريبية مفتوحة (تخطي كود الحضور)', true);
+  }
 
   /* الحسابات الحقيقية ما اتقفلتش */
   const adminExport = await admin('/courses/' + realLecture + '/export.xlsx');

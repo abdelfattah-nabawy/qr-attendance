@@ -17,7 +17,7 @@ const WAIT_MS = 30000;
 const AUTO_ID_TABLES = new Set([
   'users', 'lectures', 'attendance', 'attendance_voids', 'letters', 'audit', 'email_codes', 'mail_log', 'device_locks',
   'enrollments', 'roster_conflicts', 'absence_warnings', 'timetable_slots', 'notifications',
-  'backups', 'weekly_reports', 'lecture_teachers'
+  'backups', 'weekly_reports', 'lecture_teachers', 'clinical_shifts', 'clinical_attendance'
 ]);
 
 class PgSync {

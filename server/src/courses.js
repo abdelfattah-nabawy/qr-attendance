@@ -81,7 +81,18 @@ function update(id, patch, actor) {
   const clash = db.prepare('SELECT id, code FROM lectures WHERE lower(code) = lower(?) AND id <> ? LIMIT 1').get(code, lecture.id);
   if (clash) return { ok: false, error: 'الكود ده مستخدم لمادة تانية (' + clash.code + ').' };
 
+  const clinicalReq = (() => {
+    if (patch.clinical_required_hours === undefined) {
+      return lecture.clinical_required_hours == null ? null : Number(lecture.clinical_required_hours);
+    }
+    const n = Number(String(patch.clinical_required_hours).trim());
+    return Number.isFinite(n) && n > 0 ? Math.min(2000, Math.round(n * 10) / 10) : null;
+  })();
+
   const changes = [];
+  if (Number(clinicalReq || 0) !== Number(lecture.clinical_required_hours || 0)) {
+    changes.push('الساعات الإكلينيكية المطلوبة: ' + (lecture.clinical_required_hours || '—') + ' → ' + (clinicalReq || '—'));
+  }
   if (code !== lecture.code) changes.push('الكود: ' + lecture.code + ' → ' + code);
   if (name !== lecture.name) changes.push('الاسم: ' + lecture.name + ' → ' + name);
   if ((level || null) !== (lecture.level || null)) changes.push('المستوى: ' + (lecture.level || '—') + ' → ' + (level || '—'));
@@ -89,9 +100,9 @@ function update(id, patch, actor) {
   if (!changes.length) return { ok: true, lecture, changed: false, changes };
 
   db.prepare(`UPDATE lectures SET code = ?, name = ?, level = ?, department = ?,
-      planned_theory = ?, planned_practical = ?, planned_clinical = ? WHERE id = ?`)
+      planned_theory = ?, planned_practical = ?, planned_clinical = ?, clinical_required_hours = ? WHERE id = ?`)
     .run(code, name, level, department, planned('planned_theory'), planned('planned_practical'),
-      planned('planned_clinical'), lecture.id);
+      planned('planned_clinical'), clinicalReq, lecture.id);
   audit.log(db, actor, 'course.edit', lecture.id + ' — ' + changes.join(' · '));
   return { ok: true, lecture: getLecture(lecture.id), changed: true, changes };
 }

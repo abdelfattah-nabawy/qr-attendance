@@ -69,12 +69,10 @@ const isDemoLecture = (lectureId) => {
 };
 const demoScoped = (req) => process.env.DEMO_SCOPE_ENFORCE !== '0'
   && !!(req && req.user && Number(req.user.is_demo) === 1);
-const DEMO_EXPORT_PATH = /\.(xlsx|pdf|csv)$/i;
-const DEMO_STAFF_ALLOW = [
-  /^\/faculty$/, /^\/sessions$/, /^\/timetable$/, /^\/dept(\/.*)?$/, /^\/courses$/, /^\/courses\/\d+$/,
-  /^\/session\/[^/]+$/, /^\/session\/[^/]+\/(screen|kiosk)$/, /^\/api\/session\/[^/]+(\/.*)?$/,
-  /^\/affairs$/, /^\/affairs\/attendance$/, /^\/affairs\/attendance\/[^/]+$/, /^\/affairs\/warnings$/,
-  /^\/affairs\/deprived$/, /^\/affairs\/reports$/, /^\/affairs\/reports\/\d+$/, /^\/me$/, /^\/notifications$/
+/* الحساب التجريبي بيفتح الشاشات كلها، بس كل صف/تقرير/كشف بيرجع منه بيانات تجريبية بس.
+   الرفض المطلق للأشياء اللي بتقرأ أو تكتب سجلات حقيقية بالمعرّف: الإدارة، النسخ، الروابط، السجل. */
+const DEMO_HARD_DENY = [
+  /^\/admin(\/|$)/, /^\/audit(\/|$)/, /^\/affairs\/audit(\/|$)/, /^\/healthz\/detail$/
 ];
 
 function demoDenied(req, res, message) {
@@ -85,27 +83,38 @@ function demoDenied(req, res, message) {
 function demoGuard(req, res, next) {
   /* الاختبارات اللي بتلف الرحلة كلها بحساب تجريبي بتقفل الإنفاذ صراحةً؛ الافتراضي مفعّل دايمًا */
   if (process.env.DEMO_SCOPE_ENFORCE === '0') return next();
-  const demoStaff = !!(req.user && demoScoped(req));
+  const demoStaff = !!(req.user && Number(req.user.is_demo) === 1);
   const demoStudent = !!(req.student && Number(req.student.is_demo) === 1);
   if (!demoStaff && !demoStudent) return next();
   const p = req.path;
   if (p === '/' || p === '/healthz' || p === '/logout' || p === '/student/logout'
     || p === '/password' || p === '/me/password') return next();
-  if (DEMO_EXPORT_PATH.test(p) || /\/export\b/.test(p)) {
-    return demoDenied(req, res, 'الحساب التجريبي مش بيصدّر كشوف — التصدير على البيانات الحقيقية بس.');
+  /* الطالب التجريبي بيمشي رحلته كاملة على بياناته هو: صفحاته، أعذاره، كلمة مروره، وتسجيل الحضور بكود جلسة تجريبية.
+     الرفض بيتحقق في المسارات نفسها (كل مسار طالب مربوط بجلسته هو، ومسارات الموظفين بترفضه أصلًا). */
+  if (demoStudent) return next();
+  if (DEMO_HARD_DENY.some((r) => r.test(p))) {
+    return demoDenied(req, res, 'الحساب التجريبي مش بيفتح إدارة النظام أو النسخ الاحتياطي أو سجل التغييرات.');
   }
-  if (demoStudent) {
-    if (/^\/me(\/notifications)?$/.test(p) || /^\/me\/notifications\/[^/]+$/.test(p) || p === '/code' || /^\/c\//.test(p)) return next();
-    return demoDenied(req, res, 'الحساب التجريبي بيشوف صفحته هو بس.');
-  }
-  if (/^\/admin(\/|$)/.test(p)) return demoDenied(req, res, 'الحساب التجريبي مش بيفتح صفحات إدارة النظام أو النسخ الاحتياطي.');
-  if (/^\/affairs\/(roster|letters|students)/.test(p) || /^\/audit/.test(p)) {
-    return demoDenied(req, res, 'الحساب التجريبي مش بيفتح كشوف أو خطابات أو بيانات طلبة حقيقيين.');
-  }
-  if (DEMO_STAFF_ALLOW.some((r) => r.test(p))) return next();
-  return demoDenied(req, res, 'الحساب التجريبي مخصص للبيانات التجريبية بس — الشاشة دي على البيانات الحقيقية.');
+  return next();
 }
 app.use(demoGuard);
+
+/** السجل حقيقي؟ بيوقف الطلب لو الحساب تجريبي */
+function demoRefuseReal(req, res, isDemo, message) {
+  if (!demoScoped(req)) return false;
+  if (isDemo) return false;
+  demoDenied(req, res, message || 'الحساب التجريبي بيشتغل على السجلات التجريبية بس.');
+  return true;
+}
+
+const isDemoStudent = (id) => {
+  const row = db.prepare('SELECT is_demo FROM students WHERE id = ?').get(String(id));
+  return !!(row && Number(row.is_demo) === 1);
+};
+const isDemoLetter = (id) => {
+  const row = db.prepare('SELECT l.id, s.is_demo FROM letters l LEFT JOIN students s ON s.id = l.student_id WHERE l.id = ?').get(Number(id));
+  return !!(row && Number(row.is_demo) === 1);
+};
 
 app.use(attachDevice());
 /* فحص الجدول عند الطلب — مرة كل دقيقة بالكتير (لو الاستضافة كانت نايمة وصحيت) */
@@ -492,6 +501,7 @@ app.get('/me', requireStudent, (req, res) => {
   res.send(VStu.mePage({
     student: { ...student, statusHint: S.statusHint(student.status), nationalMasked: S.maskNationalId(student) },
     courses: myCourses,
+    clinical: CLIN.studentClinical(student.id),
     stats: { attended, total, pct: total ? Math.round((attended / total) * 100) : 0 },
     records,
     unread: inbox.unread,
@@ -763,13 +773,14 @@ app.get('/affairs/attendance/:id', studentAdmin, (req, res) => {
 app.get('/affairs/rosters', studentAdmin, (req, res) => {
   res.send(VAff.affairsRostersPage({
     user: req.user,
-    lectures: ATT.lectureList(),
+    lectures: ATT.lectureList({ demoOnly: demoScoped(req) }),
     conflicts: S.listConflicts({ limit: 50 }),
     notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null
   }));
 });
 
 app.get('/affairs/roster/:lectureId/export.csv', studentAdmin, (req, res) => {
+  if (demoRefuseReal(req, res, isDemoLecture(req.params.lectureId), 'الحساب التجريبي مش بيصدّر كشوف حقيقية.')) return;
   const lecture = ATT.getLecture(req.params.lectureId);
   if (!lecture) return res.redirect('/affairs/rosters');
   const rows = [['الرقم الجامعي', 'الاسم', 'المجموعة', 'الحالة', 'اسم الطالب في الكشف']];
@@ -880,6 +891,7 @@ app.post('/affairs/warnings/:lectureId/:studentId/issue', studentAdmin, (req, re
 });
 
 app.get('/affairs/:id/edit', studentAdmin, (req, res) => {
+  if (demoRefuseReal(req, res, isDemoStudent(req.params.id), 'الحساب التجريبي بيشوف الطلبة التجريبيين بس.')) return;
   const student = reloadStudent(req.params.id);
   if (!student) return res.redirect('/affairs?notice=' + encodeURIComponent('الطالب غير موجود.'));
   res.send(VAdmin.studentEditPage({ user: req.user, student, error: null }));
@@ -1054,7 +1066,7 @@ app.post('/admin/demo/delete-all', adminOnly, (req, res) => {
 
 /* ---------- إحصائيات: المدير كل حاجة، المحاضر مواده، شئون الطلاب الأرقام المجمّعة ---------- */
 app.get('/stats', requireRole(...U.ROLES), (req, res) => {
-  const data = STATS.overview({ role: req.user.role, userId: req.user.id });
+  const data = STATS.overview({ role: req.user.role, userId: req.user.id, demoOnly: demoScoped(req) });
   res.send(VO.statsPage({ user: req.user, data }));
 });
 
@@ -1234,13 +1246,16 @@ function renderCourse(req, res, extra = {}) {
   }));
 }
 
-app.get('/courses/:id', courseAdmin, (req, res) => renderCourse(req, res));
+app.get('/courses/:id', courseAdmin, (req, res) => {
+  if (demoRefuseReal(req, res, isDemoLecture(req.params.id), 'الحساب التجريبي بيفتح مواد تجريبية بس.')) return;
+  renderCourse(req, res);
+});
 
 app.post('/courses/:id', courseAdmin, (req, res) => {
   const result = C.update(req.params.id, {
     code: req.body.code, name: req.body.name, level: req.body.level, department: req.body.department,
     planned_theory: req.body.planned_theory, planned_practical: req.body.planned_practical,
-    planned_clinical: req.body.planned_clinical
+    planned_clinical: req.body.planned_clinical, clinical_required_hours: req.body.clinical_required_hours
   }, req.user);
   if (!result.ok) return res.redirect('/courses/' + Number(req.params.id) + '?e=' + encodeURIComponent(result.error));
   res.redirect('/courses/' + Number(req.params.id) + '?notice=' + encodeURIComponent(
@@ -1372,11 +1387,12 @@ function visibleLecture(req, res) {
 
 app.get('/reports', reportRoles, (req, res) => {
   const mine = req.user.role === 'faculty' ? new Set(C.coursesOf(req.user.id).map(Number)) : null;
-  const rows = ATT.courseReportList().filter((r) => !mine || mine.has(Number(r.lecture.id)));
+  const rows = ATT.courseReportList({ demoOnly: demoScoped(req) }).filter((r) => !mine || mine.has(Number(r.lecture.id)));
   res.send(VR.reportsListPage({ user: req.user, rows, base: '/reports' }));
 });
 
 app.get('/reports/:id', reportRoles, (req, res) => {
+  if (demoRefuseReal(req, res, isDemoLecture(req.params.id))) return;
   const lecture = visibleLecture(req, res);
   if (!lecture) return;
   const report = ATT.courseReport(lecture.id);
@@ -2041,6 +2057,8 @@ const EX = require('./src/excuses');
 const XP = require('./src/exports');
 const SI = require('./src/staff-import');
 const V7 = require('./src/views-v7');
+const CLIN = require('./src/clinical');
+const VCL = require('./src/views-clinical');
 const DOC = require('./src/doctors');
 const VD = require('./src/views-doctors');
 const DEPT = require('./src/dept');
@@ -2063,9 +2081,13 @@ function xlsx(res, out) {
 /* ---------- أعذار الغياب (شئون الطلاب) ---------- */
 app.get('/affairs/excuses', studentAdmin, (req, res) => {
   const status = String(req.query.status || 'pending');
+  const demoIds = demoScoped(req)
+    ? new Set(db.prepare('SELECT id FROM students WHERE is_demo = 1').all().map((r) => String(r.id)))
+    : null;
+  const excuseRows = EX.list({ status, limit: 300 }).filter((r) => !demoIds || demoIds.has(String(r.student_id)));
   res.send(V7.affairsExcusesPage({
     user: req.user,
-    rows: EX.list({ status, limit: 300 }),
+    rows: excuseRows,
     counts: EX.counts(),
     filters: { status },
     notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
@@ -2139,16 +2161,18 @@ app.get('/affairs/deprived', oversightView, (req, res) => {
 
 /* ---------- كشوف Excel ---------- */
 app.get('/courses/:id/export.xlsx', courseAdmin, (req, res) => {
+  if (demoRefuseReal(req, res, isDemoLecture(req.params.id), 'الحساب التجريبي بيصدّر مواد تجريبية بس.')) return;
   A.log(db, req.user, 'export.attendance_xlsx', String(req.params.id));
   xlsx(res, XP.attendanceSheet(Number(req.params.id)));
 });
 
 app.get('/affairs/level/:level/export.xlsx', studentAdmin, (req, res) => {
   A.log(db, req.user, 'export.level_xlsx', String(req.params.level));
-  xlsx(res, XP.levelSheet(String(req.params.level)));
+  xlsx(res, XP.levelSheet(String(req.params.level), { demoOnly: demoScoped(req) }));
 });
 
 app.get('/affairs/students/:id/absences.xlsx', studentAdmin, (req, res) => {
+  if (demoRefuseReal(req, res, isDemoStudent(req.params.id), 'الحساب التجريبي بيصدّر طلبة تجريبيين بس.')) return;
   A.log(db, req.user, 'export.student_xlsx', String(req.params.id));
   xlsx(res, XP.studentSheet(String(req.params.id)));
 });
@@ -2283,6 +2307,7 @@ app.post('/admin/doctors/:id/active', adminOnly, (req, res) => {
 
 /* ---------- كشف المحرومين PDF لمادة ---------- */
 app.get('/courses/:id/deprived.pdf', teaching, (req, res, next) => {
+  if (demoRefuseReal(req, res, isDemoLecture(req.params.id), 'الحساب التجريبي بيصدّر مواد تجريبية بس.')) return;
   const lecture = C.getLecture(req.params.id);
   if (!lecture) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'المادة غير موجودة.' }));
   if (!DEPT.canReadLecture(req.user, lecture)) {
@@ -2300,10 +2325,105 @@ app.get('/courses/:id/deprived.pdf', teaching, (req, res, next) => {
 });
 
 /* ---------- خطابات الإنذار والحرمان ---------- */
+/* =======================================================================
+   التدريب الإكلينيكي: ورديات + توقيع المشرف + ساعات الطالب
+   ======================================================================= */
+const clinicalRoles = requireRole('admin', 'faculty', 'dept_coordinator', 'affairs', 'affairs_manager', 'dean', 'vice_dean');
+
+app.get('/clinical', clinicalRoles, (req, res) => {
+  const onlyMine = req.user.role === 'faculty';
+  const shifts = CLIN.listShifts({ createdBy: onlyMine ? req.user.id : null });
+  res.send(VCL.shiftsPage({
+    user: req.user, shifts,
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 160) : null
+  }));
+});
+
+app.get('/clinical/new', clinicalRoles, (req, res) => {
+  res.send(VCL.newShiftPage({
+    user: req.user, lectures: myLectures(req.user),
+    error: req.query.e ? String(req.query.e).slice(0, 160) : null
+  }));
+});
+
+app.post('/clinical', clinicalRoles, (req, res) => {
+  const lecture = ATT.getLecture(req.body.lecture_id);
+  if (!lecture) return res.redirect('/clinical/new?e=' + encodeURIComponent('المادة غير موجودة.'));
+  if (req.user.role === 'faculty' && !C.teaches(lecture.id, req.user.id)) {
+    return res.redirect('/clinical/new?e=' + encodeURIComponent('المادة دي مش مسندة لحسابك.'));
+  }
+  if (demoScoped(req) && !isDemoLecture(lecture.id)) {
+    return demoDenied(req, res, 'الحساب التجريبي بيعمل ورديات على مواد تجريبية بس.');
+  }
+  const out = CLIN.createShift({
+    lectureId: lecture.id,
+    shiftDate: req.body.shift_date,
+    startTime: req.body.start_time,
+    endTime: req.body.end_time,
+    hours: req.body.hours,
+    hospital: req.body.hospital,
+    ward: req.body.ward,
+    supervisorName: req.body.supervisor_name,
+    groupName: req.body.group_name
+  }, req.user);
+  if (!out.ok) return res.redirect('/clinical/new?e=' + encodeURIComponent(out.error));
+  res.redirect('/clinical/' + out.id + '?notice=' + encodeURIComponent('الوردية اتفتحت — سجّل الحضور ووقّع في آخرها.'));
+});
+
+app.get('/clinical/:id', clinicalRoles, (req, res) => {
+  const shift = CLIN.getShift(req.params.id);
+  if (!shift) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الوردية غير موجودة.' }));
+  if (demoScoped(req) && !isDemoLecture(shift.lecture_id)) {
+    return demoDenied(req, res, 'الحساب التجريبي بيشتغل على الورديات التجريبية بس.');
+  }
+  res.send(VCL.shiftPage({
+    user: req.user, shift, roster: CLIN.shiftRoster(shift),
+    notice: req.query.notice ? String(req.query.notice).slice(0, 160) : null,
+    error: req.query.e ? String(req.query.e).slice(0, 160) : null
+  }));
+});
+
+app.post('/clinical/:id/attendance', clinicalRoles, (req, res) => {
+  const shift = CLIN.getShift(req.params.id);
+  if (!shift) return res.redirect('/clinical?e=' + encodeURIComponent('الوردية غير موجودة.'));
+  if (demoScoped(req) && !isDemoLecture(shift.lecture_id)) {
+    return demoDenied(req, res, 'الحساب التجريبي بيشتغل على الورديات التجريبية بس.');
+  }
+  const students = Array.isArray(req.body.students) ? req.body.students : (req.body.students ? [req.body.students] : []);
+  const saved = CLIN.saveAttendance(shift.id, students, req.user);
+  if (!saved.ok) return res.redirect('/clinical/' + shift.id + '?e=' + encodeURIComponent(saved.error));
+  if (String(req.body.action || '') === 'sign') {
+    const out = CLIN.signOff(shift.id, req.user, req.body.supervisor_name);
+    if (!out.ok) return res.redirect('/clinical/' + shift.id + '?e=' + encodeURIComponent(out.error));
+    return res.redirect('/clinical/' + shift.id + '?notice=' + encodeURIComponent(
+      `اتوقّعت الوردية — ${saved.present} طالب حاضر من ${saved.total}، والساعات اتحسبت.`));
+  }
+  res.redirect('/clinical/' + shift.id + '?notice=' + encodeURIComponent(`اتحفظ الحضور: ${saved.present} من ${saved.total}.`));
+});
+
+/* تقرير الأقسام والساعات لكل طالب */
+app.get('/affairs/clinical', oversightView, (req, res) => {
+  const lectures = ATT.lectureList({ demoOnly: demoScoped(req) });
+  const lectureId = req.query.lecture ? Number(req.query.lecture) : (lectures[0] ? lectures[0].id : null);
+  const lecture = lectureId ? ATT.getLecture(lectureId) : null;
+  res.send(VCL.clinicalReportPage({
+    user: req.user,
+    lecture,
+    studentRep: lecture ? CLIN.studentReport(lecture.id) : null,
+    wardRep: lecture ? CLIN.wardReport(lecture.id) : null,
+    lectures
+  }));
+});
+
 app.get('/affairs/letters', oversightView, (req, res) => {
+  const demoIds = demoScoped(req)
+    ? new Set(db.prepare('SELECT id FROM students WHERE is_demo = 1').all().map((r) => String(r.id)))
+    : null;
   res.send(V7.affairsLettersPage({
     user: req.user,
-    rows: LETTERS.list({ kind: req.query.kind || null, studentId: req.query.student || null }),
+    rows: LETTERS.list({ kind: req.query.kind || null, studentId: req.query.student || null })
+      .filter((r) => !demoIds || demoIds.has(String(r.student_id))),
     letterPrefill: String(req.query.student || ''),
     notice: req.query.notice ? String(req.query.notice).slice(0, 200) : null,
     error: req.query.e ? String(req.query.e).slice(0, 200) : null
@@ -2326,6 +2446,7 @@ function letterDetails(letter) {
 }
 
 app.post('/affairs/students/:id/letter', studentAdmin, (req, res, next) => {
+  if (demoRefuseReal(req, res, isDemoStudent(req.params.id), 'الحساب التجريبي مش بيصدر خطابات لطلبة حقيقيين.')) return;
   const guardian = String(req.body.guardian || '').trim().slice(0, 80) || null;
   const out = LETTERS.issue({
     studentId: req.params.id,
@@ -2350,6 +2471,7 @@ app.post('/affairs/students/:id/letter', studentAdmin, (req, res, next) => {
 });
 
 app.get('/affairs/letters/:id.pdf', oversightView, (req, res, next) => {
+  if (demoRefuseReal(req, res, isDemoLetter(req.params.id), 'الحساب التجريبي مش بيفتح خطابات طلبة حقيقيين.')) return;
   const letter = LETTERS.byId(req.params.id);
   if (!letter) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الخطاب غير موجود.' }));
   const student = db.prepare('SELECT * FROM students WHERE id = ?').get(letter.student_id);
@@ -2367,6 +2489,7 @@ app.get('/affairs/letters/:id.pdf', oversightView, (req, res, next) => {
 
 /* ---------- صفحة طالب واحد ---------- */
 app.get('/affairs/students/:id', oversightView, (req, res) => {
+  if (demoRefuseReal(req, res, isDemoStudent(req.params.id), 'الحساب التجريبي بيشوف الطلبة التجريبيين بس.')) return;
   const student = db.prepare('SELECT * FROM students WHERE id = ?').get(String(req.params.id));
   if (!student) return res.status(404).send(V.errorPage({ user: req.user, code: 404, message: 'الطالب غير موجود.' }));
   res.send(V7.studentCardPage({
