@@ -6,6 +6,8 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad = (n) => String(n).padStart(2, '0');
   const clock = (iso) => new Date(iso).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+  /* توكن CSRF من الميتا اللي السيرفر بيحقنه — أي طلب بيغيّر حاجة لازم يبعته */
+  const csrf = () => { const m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; };
 
   let toastT;
   function toast(msg, kind) {
@@ -165,7 +167,7 @@
       const mark = e.target.closest('[data-mark]');
       if (mark) {
         const r = await fetch('/api/session/' + sid + '/mark', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrf() },
           body: JSON.stringify({ studentId: mark.getAttribute('data-mark') })
         });
         const d = await r.json();
@@ -178,7 +180,7 @@
         if (reason === null) return;
         if (!reason.trim()) { toast('لازم تكتب سبب الإلغاء', 'err'); return; }
         const res = await fetch('/api/session/' + sid + '/mark/' + encodeURIComponent(undo.getAttribute('data-undo')), {
-          method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: reason.trim() })
+          method: 'DELETE', headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrf() }, body: JSON.stringify({ reason: reason.trim() })
         });
         let d = {};
         try { d = await res.json(); } catch (err) { /* رد مش JSON */ }
@@ -202,7 +204,7 @@
       const act = e.target.closest('[data-act]');
       if (act && act.getAttribute('data-act') === 'close') {
         if (!confirm('إنهاء الجلسة؟ لن يستطيع الطلاب تسجيل الحضور بعد ذلك.')) return;
-        await fetch('/api/session/' + sid + '/close', { method: 'POST' });
+        await fetch('/api/session/' + sid + '/close', { method: 'POST', headers: { 'x-csrf-token': csrf() } });
         toast('تم إنهاء الجلسة'); setClosed(); live(); return;
       }
     });
@@ -216,7 +218,7 @@
 
     async function saveSettings(body) {
       await fetch('/api/session/' + sid + '/settings', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrf() }, body: JSON.stringify(body)
       });
     }
 
