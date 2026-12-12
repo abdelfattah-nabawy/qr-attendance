@@ -10,6 +10,7 @@
  */
 const { db } = require('../src/db');
 const T = require('../src/tokens');
+const A = require('../src/auth');
 
 const BASE = String(process.env.BASE_URL || '').replace(/\/$/, '');
 if (!BASE) {
@@ -27,6 +28,9 @@ const MAX_ERROR_RATE = Number(process.env.MAX_ERROR_RATE || 0.05);
 const PASS = String(process.env.LOAD_PASSWORD || 'loadtest-pass-1');
 const CODE = String(process.env.LOAD_LECTURE || 'LOAD-101');
 const TIMEOUT_MS = Number(process.env.REQ_TIMEOUT_MS || 30000);
+/* checkin = طالب مسجّل دخول بالفعل (جلسة ٣٠ يوم) وبيمسح الكود ويسجّل الحضور،
+   من غير أي تسجيل دخول ولا تشفير كلمة سر. ده حمل يوم المحاضرة الحقيقي. */
+const MODE = String(process.env.MODE || 'login');
 
 const pct = (arr, p) => {
   if (!arr.length) return 0;
@@ -72,7 +76,10 @@ function cookiesFrom(res) {
 async function studentJourney(index, session, stats) {
   const academic = String(90000000 + index);
   const jar = [];
-  const H = () => ({ cookie: jar.join('; ') });
+  /* كل مستخدم وهمي بيتقدّم بعنوان IP مختلف، عشان حد تسجيل الدخول لكل IP
+     ما يبقاش هو اللي بيوقف الاختبار (في الحقيقة كل طالب على شبكة مختلفة) */
+  const xff = '10.' + ((index >> 8) & 255) + '.' + (index & 255) + '.' + ((index * 7) % 251 + 1);
+  const H = () => ({ cookie: jar.join('; '), 'x-forwarded-for': xff });
 
   /* ١) تسجيل دخول */
   let started = process.hrtime.bigint();
@@ -82,7 +89,7 @@ async function studentJourney(index, session, stats) {
     const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
     res = await fetch(BASE + '/student/login', {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': xff },
       body: new URLSearchParams({ academic_number: academic, national_id: PASS }).toString(),
       redirect: 'manual',
       signal: ctrl.signal
@@ -115,6 +122,24 @@ async function studentJourney(index, session, stats) {
   await timed(BASE + '/me', { headers: H(), redirect: 'manual' }, stats, 'me');
 }
 
+/* رحلة الطالب المسجّل: صفحة الكود → إرسال الكود → حسابي */
+async function checkinJourney(index, session, stats) {
+  const student = db.prepare('SELECT id, token_version FROM students WHERE id = ?').get(String(90000000 + index));
+  if (!student) { stats.errors += 1; stats.total += 1; return; }
+  const cookie = 'hudoor_student=' + encodeURIComponent(A.makeSigned({ sid: student.id, v: Number(student.token_version || 0) }, 30 * 24 * 3600 * 1000));
+  const xff = '10.' + ((index >> 8) & 255) + '.' + (index & 255) + '.' + ((index * 7) % 251 + 1);
+  const H = { cookie, 'x-forwarded-for': xff };
+  await timed(BASE + '/code', { headers: H, redirect: 'manual' }, stats, 'code_page');
+  const token = T.signToken(session, T.currentWindow());
+  await timed(BASE + '/api/handshake', {
+    method: 'POST',
+    headers: Object.assign({ 'content-type': 'application/json' }, H),
+    body: JSON.stringify({ token, device: 'loadtest-' + index }),
+    redirect: 'manual'
+  }, stats, 'handshake');
+  await timed(BASE + '/me', { headers: H, redirect: 'manual' }, stats, 'me');
+}
+
 async function runLevel(level, session) {
   const stats = { login: [], code_page: [], handshake: [], me: [], errors: 0, total: 0 };
   const started = Date.now();
@@ -124,7 +149,8 @@ async function runLevel(level, session) {
   const workers = Array.from({ length: Math.min(level, 500) }, async () => {
     while (cursor < batches.length) {
       const idx = batches[cursor++];
-      await studentJourney(idx, session, stats);
+      if (MODE === 'checkin') await checkinJourney(idx, session, stats);
+      else await studentJourney(idx, session, stats);
     }
   });
   await Promise.all(workers);
@@ -150,7 +176,7 @@ async function runLevel(level, session) {
 
 async function main() {
   const session = sessionRow();
-  console.log('BASE ' + BASE + ' · session ' + session.id + ' · levels ' + LEVELS.join(','));
+  console.log('BASE ' + BASE + ' · session ' + session.id + ' · mode ' + MODE + ' · levels ' + LEVELS.join(','));
   const results = [];
   for (const level of LEVELS) {
     const r = await runLevel(level, session);
