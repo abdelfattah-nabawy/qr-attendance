@@ -91,9 +91,15 @@ function addSession(lectureId, teacherId, teacherName, title, kind, hours, absen
 function seed() {
   const created = [];
 
-  /* للاختبارات فقط: الحساب التجريبي القديم (123456789) عشان الاختبارات القديمة تفضل شغالة.
-     في الإنتاج DEMO_PASSWORD مش موجود، فالحساب ده ما بيتعملش أبدًا. */
-  if (process.env.DEMO_PASSWORD) {
+  /* للاختبارات المحلية بس: الحساب القديم (123456789) بكلمة مرور ثابتة عشان الاختبارات القديمة تفضل شغالة.
+     ما بيتعملش أبدًا في الإنتاج (الشرط فوق بيمنع demoPassOk هناك). */
+  /* DEMO_PASSWORD للاختبارات بس: مرفوض في الإنتاج، ولازم ١٢ حرفًا على الأقل */
+  const demoPass = String(process.env.DEMO_PASSWORD || '');
+  const demoPassOk = !!demoPass && demoPass.length >= 12 && !config.isProd;
+  if (demoPass && !demoPassOk) {
+    console.warn('[حسابات تجريبية] DEMO_PASSWORD اتجاهل: لازم ١٢ حرفًا على الأقل، ومش مسموح في الإنتاج.');
+  }
+  if (demoPassOk) {
     [['affairs', 'شئون الطلاب — حساب تجريبي'], ['faculty', 'د. محمد التجريبي']].forEach(([role, name]) => {
       const out = ensureUser({ username: '123456789', role, name, password: '123456789' });
       if (out.created) created.push('legacy:' + role);
