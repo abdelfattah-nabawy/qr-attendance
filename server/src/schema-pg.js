@@ -367,6 +367,22 @@ const PG_SCHEMA = [
     review_note TEXT,
     UNIQUE (student_id, session_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS rate_hits (
+    token_key TEXT NOT NULL,
+    ts BIGINT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_rate_hits_key ON rate_hits(token_key, ts)',
+  `CREATE TABLE IF NOT EXISTS scheduler_locks (
+    name TEXT PRIMARY KEY,
+    owner TEXT,
+    locked_until TEXT,
+    updated_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS once_tokens (
+    token_key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS help_questions (
     id SERIAL PRIMARY KEY,
     role TEXT NOT NULL,
