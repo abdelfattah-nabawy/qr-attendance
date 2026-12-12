@@ -1,29 +1,31 @@
 name: wake-render
-# النسخة اليومية بتتعمل جوه التطبيق الساعة ٢:٠٠ بتوقيت القاهرة.
-# الخطة المجانية على Render بتنام مع عدم الاستخدام، فالمؤقّت جوه التطبيق مش بيشتغل وهو نايم.
-# الشغلانة دي بتصحّي التطبيق قبل ٢:٠٠ بدقايق، وبتكرر المحاولة، ومش بتفشّل لو التطبيق اتأخر.
+# التطبيق على خطة Render المجانية بينام بعد ~١٥ دقيقة من غير استخدام.
+# الشغلانة دي بتضرب /healthz كل ١٠ دقايق عشان تفضل صاحية على طول، وكمان بتصحّي التطبيق
+# قبل النسخة الاحتياطية اليومية (٢:٠٠ ص بتوقيت القاهرة) بدقايق.
+#
+# ملاحظات مهمة:
+# - المستودع عام، فدقايق Actions مجانية (الجدولة كل ١٠ دقايق = ١٤٤ تشغيل في اليوم).
+# - جيت هاب بيوقف الـ schedules بعد ٦٠ يوم من غير أي نشاط في المستودع — أي commit أو تشغيل يدوي بيصفّر العدّاد.
+# - جيت هاب ممكن يتأخر في تشغيل الـ schedule دقايق تحت الضغط، فالنبض مش مضمون بالثانية.
+# - الخطوة نفسها مابتقعش أبدًا: أي كود استجابة أو timeout بيخرج بـ 0.
 
 on:
   schedule:
-    - cron: '53 23 * * *'   # ١:٥٣ ص بتوقيت القاهرة (UTC+2)
+    - cron: '*/10 * * * *'  # كل ١٠ دقايق — نبض عشان التطبيق ماينامش
+    - cron: '53 23 * * *'   # ١:٥٣ ص بتوقيت القاهرة (UTC+2) — قبل النسخة الاحتياطية
     - cron: '56 23 * * *'   # ١:٥٦ ص بتوقيت القاهرة
   workflow_dispatch:
 
 jobs:
-  wake:
+  ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping the app until it answers (never fail the run)
+      - name: Ping /healthz (never fail the run)
         run: |
           URL="https://hudoor-attendance.onrender.com/healthz"
-          for i in 1 2 3 4 5 6; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$URL" || echo 000)
-            echo "attempt $i -> HTTP $code"
-            if [ "$code" = "200" ]; then
-              echo "app is awake"
-              exit 0
-            fi
-            sleep 20
-          done
-          echo "app did not answer in time; the backup scheduler will catch up on the next visit"
+          start=$(date +%s)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 90 "$URL" || echo 000)
+          took=$(( $(date +%s) - start ))
+          echo "ping -> HTTP $code in ${took}s"
+          if [ "$code" = "200" ]; then echo "app is awake"; else echo "app did not answer (cold start or slow reply) — run stays green"; fi
           exit 0
