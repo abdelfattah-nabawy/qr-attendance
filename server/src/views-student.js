@@ -57,7 +57,7 @@ function studentPasswordPage({ student, required = false, notice = null, error =
     body: `
       <h1 style="font-size:20px;margin-bottom:4px">${required ? 'حطّ كلمة مرور خاصة بك' : 'تغيير كلمة المرور'}</h1>
       <p class="small muted" style="margin-bottom:16px">${required
-    ? 'أول دخول ليك — بدّل الرقم الجامعي بكلمة مرور خاصة بك قبل أي حاجة تانية.'
+    ? 'أول دخول ليك — الرقم الجامعي كلمة مرور مؤقتة. اختار كلمة مرور خاصة بك قبل أي حاجة تانية.'
     : 'اكتب كلمة المرور الحالية والجديدة.'} ${esc(student.name)} · <span class="num">${esc(student.id)}</span></p>
       ${notice ? `<div class="alert alert-ok">${icon('check')}<span>${esc(notice)}</span></div>` : ''}
       ${error ? `<div class="alert alert-err">${icon('alert')}<div>${esc(error)}</div></div>` : ''}
