@@ -128,10 +128,38 @@ function navFor(user) {
     ['/timetable', 'timetable', 'الجدول'], ['/reports', 'reports', 'تقاريري'], ['/stats', 'stats', 'الإحصائيات']];
 }
 
+/** أقصى عدد لينكات في الصف الأول — الباقي بيروح لقائمة «المزيد» عشان الهيدر يفضل سطر واحد */
+const NAV_PRIMARY_MAX = 5;
+
+/**
+ * بيقسّم لينكات التنقل: صف أول + «المزيد».
+ * القسم النشط بيطلع دايمًا للصف الأول (وبيتبدّل مع آخر لينك فيه) عشان المستخدم
+ * مايدوّرش على نفسه في قائمة مخفية.
+ */
+function splitNav(items, active) {
+  let primary = items.slice(0, NAV_PRIMARY_MAX);
+  let more = items.slice(NAV_PRIMARY_MAX);
+  const idx = more.findIndex(([, key]) => key === active);
+  if (idx >= 0) {
+    const picked = more.splice(idx, 1)[0];
+    const moved = primary.pop();
+    primary = primary.concat([picked]);
+    more = [moved].concat(more);
+  }
+  return { primary, more };
+}
+
 function layout({ title, user, body, active = '', bodyClass = '', wide = false }) {
   const navItems = navFor(user);
-  const nav = user ? `<nav class="topnav">${navItems.map(([href, key, label]) =>
-    `<a href="${href}" class="${active === key ? 'on' : ''}">${label}${key === 'affairs' && pendingBadge > 0 ? ` <span class="navdot">${pendingBadge}</span>` : ''}</a>`).join('')}</nav>` : '';
+  const { primary, more } = user ? splitNav(navItems, active) : { primary: [], more: [] };
+  const navLink = ([href, key, label]) =>
+    `<a href="${href}" class="${active === key ? 'on' : ''}">${label}${key === 'affairs' && pendingBadge > 0 ? ` <span class="navdot">${pendingBadge}</span>` : ''}</a>`;
+  /* القائمة بتشمل كل اللينكات: على الشاشات الكبيرة الأهم ظاهر في الصف وده زيادة،
+     وعلى الموبايل الصف بيتخفي فالقائمة لوحدها بتكفي، وعنوانها اسم القسم الحالي. */
+  const activeLabel = (navItems.find(([, key]) => key === active) || [null, null, 'المزيد'])[2];
+  const nav = user ? `<nav class="topnav">${primary.map(navLink).join('')}</nav>
+  <details class="navmore"><summary><span class="sm-hide">${more.length ? 'المزيد' : 'القائمة'}</span><span class="sm-show">${activeLabel}</span></summary><div class="navmenu">
+    <div class="navmenu-head">${activeLabel}</div>${navItems.map(navLink).join('')}</div></details>` : '';
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
