@@ -93,7 +93,7 @@ function helpPanel(role) {
     var pending = bubble('بيدوّر…', 'bot muted');
     fetch('/help/ask', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-csrf-token': (document.querySelector('meta[name="csrf-token"]') || {}).content || '' },
       body: JSON.stringify({ q: q })
     }).then(function (r) { return r.json(); }).then(function (out) {
       pending.remove();
