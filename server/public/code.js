@@ -42,7 +42,7 @@
     btn.disabled = true; btn.textContent = 'جارٍ التحقق…';
     try {
       const r = await fetch('/api/code', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-csrf-token': (document.querySelector('meta[name="csrf-token"]') || {}).content || '' },
         body: JSON.stringify({ code, device: deviceId(), fp: fingerprint() })
       });
       const d = await r.json();
