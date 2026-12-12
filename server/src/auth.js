@@ -190,9 +190,18 @@ function requireStudent(req, res, next) {
   return res.redirect('/student/login?next=' + encodeURIComponent(next_));
 }
 
+/* توكن CSRF مربوط بجلسة المستخدم: HMAC على قيمة الكوكي الموقّعة.
+   الكوكي HttpOnly فالسكربت الخارجي ما يقدرش يقراه، والتوكن ما ينفعش يتحسب من غيره. */
+function csrfToken(req) {
+  const c = parseCookies(req);
+  const base = c[STAFF_COOKIE] || c[STUDENT_COOKIE] || '';
+  if (!base) return null;
+  return crypto.createHmac('sha256', APP_SECRET).update('csrf:' + base).digest('base64url');
+}
+
 module.exports = {
   hashPassword, verifyPassword, verifyPasswordAsync, parseCookies, makeSigned, readSigned,
   setSession, clearSession, setStudentSession, clearStudentSession, renewStudentSession,
-  attachUser, attachDevice, deviceKey, requireAuth, requireStudent, isApi,
+  attachUser, attachDevice, deviceKey, requireAuth, requireStudent, isApi, csrfToken,
   COOKIE: STAFF_COOKIE, STUDENT_COOKIE, DEVICE_COOKIE, STUDENT_MAX_AGE, STUDENT_RENEW_BELOW_MS
 };
