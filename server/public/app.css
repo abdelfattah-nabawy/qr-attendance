@@ -452,11 +452,14 @@ html,body{max-width:100%;overflow-x:hidden}
 .navmore>summary::after{content:"▾";font-size:10px;margin-inline-start:6px}
 .navmore>summary:hover{background:#f1f5f9;color:var(--ink)}
 .navmore[open]>summary{background:#f1f5f9;color:var(--ink)}
-.navmenu{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:70;display:flex;flex-direction:column;
-  min-width:200px;padding:6px;background:#fff;border:1px solid var(--line);border-radius:12px;
-  box-shadow:0 16px 40px rgba(11,18,32,.16)}
-.navmenu a{display:block;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap}
-.navmenu a:hover{background:#f1f5f9}
+.navmenu{position:absolute;inset-inline-end:0;top:calc(100% + 8px);z-index:80;display:block;
+  min-width:230px;max-width:min(92vw,340px);max-height:min(70vh,420px);overflow-y:auto;overscroll-behavior:contain;
+  padding:8px;background:#fff;border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 18px 44px rgba(11,18,32,.18);text-align:start}
+.navmenu a{display:block;width:100%;box-sizing:border-box;padding:10px 12px;margin:0 0 2px;border-radius:10px;
+  font-size:14px;font-weight:600;line-height:1.5;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.navmenu a:last-child{margin-bottom:0}
+.navmenu a:hover,.navmenu a:focus-visible{background:#eef4f7;color:var(--ink)}
 .navmenu a.on{background:var(--brand-l);color:var(--brand-d)}
 .userchip{flex:0 0 auto;max-width:220px}
 .userchip .nm,.userchip .rl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -496,3 +499,13 @@ table{max-width:100%}
 
 .sm-show{display:none}
 @media (max-width:700px){ .sm-hide{display:none} .sm-show{display:inline} }
+
+/* سطح المكتب: القائمة بتعرض اللينكات الإضافية بس. الموبايل: كل اللينكات (الصف مخفي) */
+.navmenu-mob{display:none}
+@media (max-width:700px){
+  .navmenu-desk{display:none}
+  .navmenu-mob{display:block}
+  /* على الموبايل القائمة بتتثبت في الشاشة نفسها فمابتتقطعش من الجناب */
+  .navmenu{position:fixed;inset-inline:10px;top:58px;min-width:0;width:auto;max-width:none;
+    max-height:min(66vh,440px);z-index:90}
+}
