@@ -58,7 +58,9 @@ const NATIONAL_ID_MODE = idModeRaw === 'full' || storeFullFlag ? 'full' : 'last4
 
 /* ---------- الحسابات التجريبية (حسابات دخول جاهزة للتجربة) ---------- */
 const flag = (v, dflt) => (v === undefined || v === '' ? dflt : /^(1|true|yes|on)$/i.test(String(v)));
-const SEED_DEMO_ACCOUNTS = flag(env.SEED_DEMO_ACCOUNTS, true);
+/* افتراضيًا الحسابات التجريبية بتتعمل في التطوير بس. في الإنتاج لازم تتطلب صراحةً
+   SEED_DEMO_ACCOUNTS=1، أو تتزرع من زر «زرع الحسابات التجريبية» في لوحة المدير. */
+const SEED_DEMO_ACCOUNTS = flag(env.SEED_DEMO_ACCOUNTS, !isProd);
 
 /* ---------- قاعدة البيانات ---------- */
 const DATABASE_URL = String(env.DATABASE_URL || '').trim();
