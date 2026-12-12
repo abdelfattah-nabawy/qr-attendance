@@ -12,6 +12,7 @@
  */
 const { db } = require('./db');
 const config = require('./config');
+const Locks = require('./locks');
 const attendance = require('./attendance');
 const mailer = require('./mailer');
 const clock = require('./clock');
@@ -276,7 +277,13 @@ const WEEKLY_TICK_MS = Math.max(60, Number(process.env.WEEKLY_TICK_SECONDS || 90
 function startWeekly() {
   if (!config.weekly.enabled) return;
   if (timer) return;
-  const run = () => { sendWeeklySummaries().catch((e) => console.error('[إشعارات] فشل الملخص الأسبوعي: ' + e.message)); };
+  const run = () => {
+    /* قفل في قاعدة البيانات: نسخة واحدة بس تبعت الملخص الأسبوعي */
+    const lock = Locks.withLock(db, 'weekly-summaries', 1800, () => {
+      sendWeeklySummaries().catch((e) => console.error('[إشعارات] فشل الملخص الأسبوعي: ' + e.message));
+    });
+    if (!lock.ran) return;
+  };
   run();
   timer = setInterval(run, WEEKLY_TICK_MS);
   if (timer.unref) timer.unref();
