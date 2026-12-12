@@ -410,3 +410,30 @@ tr.row-warn td{background:#fff7ed}
   .card{break-inside:auto}
   .sign-lines{margin-top:26px}
 }
+/* لوحة المساعدة داخل التطبيق */
+.help-wrap{position:fixed;inset-inline-start:16px;bottom:16px;z-index:60;font-family:var(--f)}
+.help-fab{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:10px 16px;
+  background:var(--accent,#0d7a6f);color:#fff;font:600 14px var(--f);box-shadow:0 8px 24px rgba(11,18,32,.22);cursor:pointer}
+.help-fab:hover{filter:brightness(1.06)}
+.help-fab-ic{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;
+  background:rgba(255,255,255,.22);font-weight:800}
+.help-panel{position:absolute;inset-inline-start:0;bottom:56px;width:min(360px,calc(100vw - 32px));max-height:min(70vh,520px);
+  display:flex;flex-direction:column;background:#fff;border:1px solid #dfe5ea;border-radius:16px;overflow:hidden;
+  box-shadow:0 18px 48px rgba(11,18,32,.24)}
+.help-head{display:flex;align-items:center;gap:8px;padding:12px 14px;background:#0b1220;color:#fff;font-size:14px}
+.help-role{font-size:11px;opacity:.75;background:rgba(255,255,255,.14);padding:2px 8px;border-radius:999px}
+.help-x{margin-inline-start:auto;background:none;border:0;color:#fff;font-size:20px;line-height:1;cursor:pointer}
+.help-log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:#f7f9fa}
+.help-msg{max-width:88%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.65}
+.help-msg.bot{background:#fff;border:1px solid #e3e8ec;align-self:flex-start}
+.help-msg.me{background:var(--accent,#0d7a6f);color:#fff;align-self:flex-end}
+.help-msg.muted{opacity:.6}
+.help-go{display:inline-block;margin-top:6px;font-weight:700;color:var(--accent,#0d7a6f);text-decoration:underline}
+.help-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;background:#fff;border-top:1px solid #eef1f4}
+.help-chip{border:1px solid #d8e0e5;background:#f3f7f8;color:#123;border-radius:999px;padding:6px 10px;
+  font:500 12px var(--f);cursor:pointer}
+.help-chip:hover{background:#e8f2f1;border-color:#bcd8d4}
+.help-form{display:flex;gap:8px;padding:10px;background:#fff;border-top:1px solid #eef1f4}
+.help-form input{flex:1;border:1px solid #d8e0e5;border-radius:10px;padding:9px 11px;font:14px var(--f)}
+.help-send{border:0;border-radius:10px;background:var(--accent,#0d7a6f);color:#fff;font:600 13px var(--f);padding:0 14px;cursor:pointer}
+@media (max-width:520px){.help-panel{width:calc(100vw - 24px)}.help-wrap{inset-inline-start:12px;bottom:12px}}
