@@ -76,6 +76,7 @@ try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS dept_level TEXT').r
 try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS national_id_hash TEXT').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS national_id_tail TEXT').run(); } catch (e) { /* موجود */ }
+try { db.prepare('ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS first_login_via TEXT').run(); } catch (e) { /* موجود */ }
 try { db.prepare('ALTER TABLE students ADD COLUMN IF NOT EXISTS first_login_at TEXT').run(); } catch (e) { /* موجود */ }
 try {
